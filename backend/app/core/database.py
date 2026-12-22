@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.0 database engine and session management."""
+"""SQLAlchemy 2.0 database engine and session factory."""
 
 from typing import Generator
 
@@ -9,7 +9,7 @@ from app.core.config import get_settings
 
 
 class Base(DeclarativeBase):
-    """Base declarative class for all SQLAlchemy ORM models."""
+    """Declarative base for RPF Desk models."""
 
 
 settings = get_settings()
@@ -32,7 +32,6 @@ SessionLocal = sessionmaker(
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Yield a transactional SQLAlchemy session per HTTP request."""
     db = SessionLocal()
     try:
         yield db

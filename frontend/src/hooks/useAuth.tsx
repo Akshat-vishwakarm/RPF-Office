@@ -1,161 +1,104 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react'
-import i18n, { saveLanguagePreference, type SupportedLanguage } from '../i18n'
-import { apiRequest, setCsrfToken } from '../services/api'
-import type { AuthUser, UserPreference } from '../types/api'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { persistLocalLanguage } from '../i18n';
+import { api } from '../services/api';
+import type { UserProfile } from '../types/api';
 
 interface AuthContextValue {
-  user: AuthUser | null
-  isLoading: boolean
-  activePostId: string | null
-  setActivePostId: (postId: string | null) => void
-  login: (username: string, password: string) => Promise<AuthUser>
-  logout: () => Promise<void>
-  refreshUser: () => Promise<void>
-  changeLanguage: (lang: SupportedLanguage) => Promise<void>
-  hasPermission: (perm: string) => boolean
-  hasAnyPermission: (perms: string[]) => boolean
+  user: UserProfile | null;
+  loading: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  switchLanguage: (lang: 'en' | 'hi' | 'mr') => Promise<void>;
+  hasPermission: (perm: string) => boolean;
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null)
+const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [activePostId, setActivePostId] = useState<string | null>(null)
-
-  const applyUserSession = useCallback(
-    (u: AuthUser | null) => {
-      setUser(u)
-      setCsrfToken(u?.csrf_token ?? null)
-      if (u) {
-        const prefLang = u.preference?.language
-        if (prefLang === 'en' || prefLang === 'hi' || prefLang === 'mr') {
-          if (i18n.language !== prefLang) {
-            void i18n.changeLanguage(prefLang)
-          }
-          saveLanguagePreference(prefLang)
-        }
-        const defaultPost =
-          u.preference?.default_post_id ||
-          u.primary_post_id ||
-          (u.posts.length > 0 ? u.posts[0].id : null)
-        setActivePostId((prev) => prev || defaultPost)
-      } else {
-        setActivePostId(null)
-      }
-    },
-    [],
-  )
-
-  const refreshUser = useCallback(async () => {
-    try {
-      const me = await apiRequest<AuthUser>('/auth/me')
-      applyUserSession(me)
-    } catch {
-      applyUserSession(null)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [applyUserSession])
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const { i18n } = useTranslation();
 
   useEffect(() => {
-    void refreshUser()
-  }, [refreshUser])
+    let active = true;
+    api
+      .getSession()
+      .then((res) => {
+        if (!active) return;
+        if (!res.authenticated || !res.user) {
+          setUser(null);
+          return;
+        }
+        setUser(res.user);
+        const lang = res.user.preferred_language || 'en';
+        if (i18n.language !== lang) {
+          i18n.changeLanguage(lang);
+          persistLocalLanguage(lang);
+        }
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [i18n]);
 
   const login = useCallback(
-    async (username: string, password: string): Promise<AuthUser> => {
-      const loggedIn = await apiRequest<AuthUser>('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username, password }),
-      })
-      applyUserSession(loggedIn)
-      return loggedIn
+    async (username: string, password: string) => {
+      const res = await api.login(username, password);
+      setUser(res.user);
+      const lang = res.user.preferred_language || 'en';
+      await i18n.changeLanguage(lang);
+      persistLocalLanguage(lang);
     },
-    [applyUserSession],
-  )
+    [i18n],
+  );
 
   const logout = useCallback(async () => {
     try {
-      await apiRequest('/auth/logout', { method: 'POST' })
+      await api.logout();
     } finally {
-      applyUserSession(null)
+      setUser(null);
     }
-  }, [applyUserSession])
+  }, []);
 
-  const changeLanguage = useCallback(
-    async (lang: SupportedLanguage) => {
-      await i18n.changeLanguage(lang)
-      saveLanguagePreference(lang)
+  const switchLanguage = useCallback(
+    async (lang: 'en' | 'hi' | 'mr') => {
+      await i18n.changeLanguage(lang);
+      persistLocalLanguage(lang);
       if (user) {
         try {
-          const updatedPref = await apiRequest<UserPreference>('/auth/preferences', {
-            method: 'PUT',
-            body: JSON.stringify({ language: lang }),
-          })
-          setUser((prev) => (prev ? { ...prev, preference: updatedPref } : prev))
+          const updated = await api.updateLanguage(lang);
+          setUser(updated);
         } catch {
-          // Local switch stays immediate even if network update fails temporarily
+          // Keep local language change even if transient network error
         }
       }
     },
-    [user],
-  )
+    [i18n, user],
+  );
 
   const hasPermission = useCallback(
-    (perm: string) => {
-      if (!user) return false
-      return user.permissions.includes(perm)
-    },
+    (perm: string) => Boolean(user?.permissions.includes(perm)),
     [user],
-  )
+  );
 
-  const hasAnyPermission = useCallback(
-    (perms: string[]) => {
-      if (!user) return false
-      return perms.some((p) => user.permissions.includes(p))
-    },
-    [user],
-  )
-
-  const value = useMemo<AuthContextValue>(
-    () => ({
-      user,
-      isLoading,
-      activePostId,
-      setActivePostId,
-      login,
-      logout,
-      refreshUser,
-      changeLanguage,
-      hasPermission,
-      hasAnyPermission,
-    }),
-    [
-      user,
-      isLoading,
-      activePostId,
-      login,
-      logout,
-      refreshUser,
-      changeLanguage,
-      hasPermission,
-      hasAnyPermission,
-    ],
-  )
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+  return (
+    <AuthContext.Provider value={{ user, loading, login, logout, switchLanguage, hasPermission }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext)
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider')
-  return ctx
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within AuthProvider');
+  }
+  return ctx;
 }

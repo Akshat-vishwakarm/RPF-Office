@@ -1,83 +1,67 @@
-"""Read-only administrative audit log endpoints."""
+"""Post-scoped immutable audit log retrieval endpoints."""
 
 import uuid
-from datetime import date, datetime, time, timezone
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import CurrentUserContext, ensure_post_access, require_permissions
+from app.api.deps import assert_post_access, get_accessible_posts, require_permission
 from app.core.database import get_db
 from app.models.auth import User
-from app.models.organization import Post
-from app.models.system import AuditLog
-from app.schemas.common import PaginatedResponse
-from app.schemas.system import AuditLogOut
+from app.models.register import AuditLog, Post
+from app.schemas.admin import AuditLogOut
 
 router = APIRouter(prefix="/audit-logs", tags=["Audit Logs"])
 
 
-@router.get("", response_model=PaginatedResponse[AuditLogOut])
+@router.get("", response_model=List[AuditLogOut])
 def list_audit_logs(
     post_id: Optional[uuid.UUID] = Query(default=None),
-    action: Optional[str] = Query(default=None),
-    entity_type: Optional[str] = Query(default=None),
-    from_date: Optional[date] = Query(default=None),
-    to_date: Optional[date] = Query(default=None),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=30, ge=1, le=100),
-    ctx: CurrentUserContext = Depends(require_permissions("audit:view")),
+    action: Optional[str] = Query(default=None, max_length=80),
+    limit: int = Query(default=100, ge=1, le=300),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(require_permission("audit.view")),
     db: Session = Depends(get_db),
-) -> PaginatedResponse[AuditLogOut]:
-    stmt = select(AuditLog)
-    if post_id:
-        ensure_post_access(ctx, post_id)
+) -> List[AuditLogOut]:
+    stmt = select(AuditLog).order_by(AuditLog.created_at.desc())
+    if not user.can_access_all_posts:
+        allowed_post_ids = [p.id for p in get_accessible_posts(db, user)]
+        stmt = stmt.where(AuditLog.post_id.in_(allowed_post_ids))
+    if post_id is not None:
+        assert_post_access(db, user, post_id)
         stmt = stmt.where(AuditLog.post_id == post_id)
-    elif not (ctx.user.can_access_all_posts or "admin" in ctx.role_codes):
-        if not ctx.post_ids:
-            return PaginatedResponse(items=[], total=0, page=page, page_size=page_size)
-        stmt = stmt.where(AuditLog.post_id.in_(ctx.post_ids))
-
-    if action:
+    if action and action.strip():
         stmt = stmt.where(AuditLog.action.ilike(f"%{action.strip()}%"))
-    if entity_type:
-        stmt = stmt.where(AuditLog.entity_type == entity_type.strip())
-    if from_date:
-        stmt = stmt.where(AuditLog.created_at >= datetime.combine(from_date, time.min, tzinfo=timezone.utc))
-    if to_date:
-        stmt = stmt.where(AuditLog.created_at <= datetime.combine(to_date, time.max, tzinfo=timezone.utc))
 
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(
-        stmt.order_by(AuditLog.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
-    ).all()
+    logs = db.scalars(stmt.offset(offset).limit(limit)).all()
 
-    user_ids = {r.user_id for r in rows if r.user_id}
-    post_ids = {r.post_id for r in rows if r.post_id}
-    users_by_id: Dict[uuid.UUID, User] = {
-        u.id: u for u in (db.scalars(select(User).where(User.id.in_(user_ids))).all() if user_ids else [])
-    }
-    posts_by_id: Dict[uuid.UUID, Post] = {
-        p.id: p for p in (db.scalars(select(Post).where(Post.id.in_(post_ids))).all() if post_ids else [])
-    }
+    user_ids = {log.user_id for log in logs if log.user_id is not None}
+    post_ids = {log.post_id for log in logs if log.post_id is not None}
 
-    items = [
+    user_map: Dict[uuid.UUID, str] = {}
+    if user_ids:
+        for u in db.scalars(select(User).where(User.id.in_(user_ids))).all():
+            user_map[u.id] = u.username
+
+    post_map: Dict[uuid.UUID, str] = {}
+    if post_ids:
+        for p in db.scalars(select(Post).where(Post.id.in_(post_ids))).all():
+            post_map[p.id] = p.code
+
+    return [
         AuditLogOut(
-            id=r.id,
-            user_id=r.user_id,
-            username=users_by_id[r.user_id].username if r.user_id in users_by_id else None,
-            user_full_name=users_by_id[r.user_id].full_name if r.user_id in users_by_id else None,
-            post_id=r.post_id,
-            post_code=posts_by_id[r.post_id].code if r.post_id in posts_by_id else None,
-            action=r.action,
-            entity_type=r.entity_type,
-            entity_id=r.entity_id,
-            metadata_json=r.metadata_json,
-            ip_address=r.ip_address,
-            created_at=r.created_at,
+            id=log.id,
+            user_id=log.user_id,
+            actor_username=user_map.get(log.user_id) if log.user_id else None,
+            post_id=log.post_id,
+            post_code=post_map.get(log.post_id) if log.post_id else None,
+            sheet_id=log.sheet_id,
+            action=log.action,
+            details_json=log.details_json,
+            ip_address=log.ip_address,
+            created_at=log.created_at,
         )
-        for r in rows
+        for log in logs
     ]
-    return PaginatedResponse(items=items, total=int(total), page=page, page_size=page_size)

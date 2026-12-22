@@ -1,76 +1,57 @@
-"""Pytest fixtures using isolated PostgreSQL test database and TestClient."""
+"""Pytest fixtures configuring isolated PostgreSQL test database and FastAPI client."""
 
 import os
-import sys
-from pathlib import Path
-from typing import Dict
+from typing import Generator
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
-
+# Set test environment before importing app modules if needed
 from app.core.config import get_settings
 from app.core.database import Base, get_db
 from app.main import app
-from app.api.v1.auth import login_rate_limiter
-from app.api.v1.imports import upload_rate_limiter
-from app.services.seed_service import DEMO_USER_PASSWORD, seed_demo_data
+from app.services.seed_service import DEMO_PASSWORD, seed_rbac_and_demo_data
+
 
 settings = get_settings()
-TEST_DB_URL = settings.TEST_DATABASE_URL or settings.DATABASE_URL
-
-test_engine = create_engine(TEST_DB_URL, pool_pre_ping=True, future=True)
-TestingSessionLocal = sessionmaker(
-    bind=test_engine,
-    autocommit=False,
-    autoflush=False,
-    expire_on_commit=False,
-)
+TEST_ENGINE = create_engine(settings.TEST_DATABASE_URL, pool_pre_ping=True, future=True)
+TestSessionLocal = sessionmaker(bind=TEST_ENGINE, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
-@pytest.fixture(scope="session", autouse=True)
-def setup_test_database():
-    Base.metadata.drop_all(bind=test_engine)
-    Base.metadata.create_all(bind=test_engine)
-    with TestingSessionLocal() as db:
-        seed_demo_data(db, include_sample_roster=True)
-    yield
-    Base.metadata.drop_all(bind=test_engine)
-
-
-@pytest.fixture()
-def db_session():
-    with TestingSessionLocal() as db:
+@pytest.fixture(scope="function")
+def db_session() -> Generator[Session, None, None]:
+    Base.metadata.drop_all(bind=TEST_ENGINE)
+    Base.metadata.create_all(bind=TEST_ENGINE)
+    with TestSessionLocal() as db:
+        seed_rbac_and_demo_data(db, include_demo_sheet=True)
         yield db
+        db.rollback()
 
 
-@pytest.fixture()
-def client():
-    login_rate_limiter.clear()
-    upload_rate_limiter.clear()
+@pytest.fixture(scope="function")
+def client(db_session: Session, tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
+    excel_dir = tmp_path / "excel_storage"
+    excel_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("EXCEL_STORAGE_DIR", str(excel_dir))
+    get_settings.cache_clear()
 
-    def override_get_db():
-        db = TestingSessionLocal()
+    def override_get_db() -> Generator[Session, None, None]:
         try:
-            yield db
+            yield db_session
         finally:
-            db.close()
+            pass
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as c:
-        yield c
+    with TestClient(app) as test_client:
+        yield test_client
     app.dependency_overrides.clear()
+    get_settings.cache_clear()
 
 
-def login_as(client: TestClient, username: str, password: str = DEMO_USER_PASSWORD) -> Dict:
-    res = client.post("/api/v1/auth/login", json={"username": username, "password": password})
-    assert res.status_code == 200, res.text
-    data = res.json()
-    csrf = data["csrf_token"]
-    client.headers.update({"X-CSRF-Token": csrf})
-    return data
+def login_as(client: TestClient, username: str, password: str = DEMO_PASSWORD) -> str:
+    resp = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 200, resp.text
+    csrf_token = resp.json()["csrf_token"]
+    return csrf_token

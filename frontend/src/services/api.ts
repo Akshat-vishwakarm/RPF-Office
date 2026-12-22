@@ -1,99 +1,217 @@
-import type { ConflictIssue } from '../types/api'
+import type {
+  AuditLogItem,
+  DailySheet,
+  DailySheetSummary,
+  LoginResponse,
+  PostBrief,
+  ReconciliationReport,
+  RoleBrief,
+  SheetLookupResult,
+  StaffStrengthEntry,
+  UserAdmin,
+  UserProfile,
+} from '../types/api';
 
-const API_BASE = '/api/v1'
+let cachedCsrfToken = '';
 
-let inMemoryCsrfToken: string | null = null
-
-export function setCsrfToken(token: string | null): void {
-  inMemoryCsrfToken = token
+export function setCsrfToken(token: string): void {
+  cachedCsrfToken = token;
 }
 
-function readCsrfCookie(): string | null {
-  if (inMemoryCsrfToken) return inMemoryCsrfToken
-  const match = document.cookie.match(/(?:^|;\s*)rpf_csrf=([^;]+)/)
-  return match ? decodeURIComponent(match[1]) : null
+function readCookie(name: string): string {
+  const prefix = `${name}=`;
+  const parts = document.cookie.split(';');
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return '';
 }
 
 export class ApiError extends Error {
-  status: number
-  conflicts?: ConflictIssue[]
-  warnings?: ConflictIssue[]
-  requiresAcknowledgement?: boolean
+  status: number;
+  detail: unknown;
 
-  constructor(
-    message: string,
-    status: number,
-    extra?: {
-      conflicts?: ConflictIssue[]
-      warnings?: ConflictIssue[]
-      requiresAcknowledgement?: boolean
-    },
-  ) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-    this.conflicts = extra?.conflicts
-    this.warnings = extra?.warnings
-    this.requiresAcknowledgement = extra?.requiresAcknowledgement
+  constructor(status: number, detail: unknown, message?: string) {
+    super(message || (typeof detail === 'string' ? detail : `Request failed (${status})`));
+    this.status = status;
+    this.detail = detail;
   }
 }
 
-export async function apiRequest<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const method = (options.method || 'GET').toUpperCase()
-  const headers = new Headers(options.headers || {})
-
-  if (!(options.body instanceof FormData) && !headers.has('Content-Type') && method !== 'GET') {
-    headers.set('Content-Type', 'application/json')
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json');
   }
 
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const csrf = readCsrfCookie()
-    if (csrf) {
-      headers.set('X-CSRF-Token', csrf)
+    const token = readCookie('rpf_csrf') || cachedCsrfToken;
+    if (token) {
+      headers.set('X-CSRF-Token', token);
     }
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`/api/v1${path}`, {
     ...options,
+    method,
     headers,
     credentials: 'include',
-  })
-
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`
-    let extra: {
-      conflicts?: ConflictIssue[]
-      warnings?: ConflictIssue[]
-      requiresAcknowledgement?: boolean
-    } = {}
-
-    try {
-      const errBody = await response.json()
-      if (typeof errBody.detail === 'string') {
-        message = errBody.detail
-      } else if (errBody.detail && typeof errBody.detail === 'object') {
-        message = errBody.detail.message || message
-        extra = {
-          conflicts: errBody.detail.conflicts,
-          warnings: errBody.detail.warnings,
-          requiresAcknowledgement: errBody.detail.requires_acknowledgement,
-        }
-      }
-    } catch {
-      // Fall back to status text
-    }
-    throw new ApiError(message, response.status, extra)
-  }
+  });
 
   if (response.status === 204) {
-    return undefined as T
+    return undefined as T;
   }
-  return (await response.json()) as T
+
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json') ? await response.json() : await response.text();
+
+  if (!response.ok) {
+    const detail = typeof data === 'object' && data && 'detail' in data ? (data as { detail: unknown }).detail : data;
+    throw new ApiError(response.status, detail);
+  }
+
+  return data as T;
 }
 
-export function buildApiUrl(path: string): string {
-  return `${API_BASE}${path}`
+export interface SheetSavePayload {
+  version: number;
+  header_title: string;
+  office_designation: string;
+  night_shift_label: string;
+  night_shift_date_label: string;
+  morning_shift_label: string;
+  evening_shift_label: string;
+  duty_entries: DailySheet['duty_entries'];
+  rest_entries: DailySheet['rest_entries'];
+  leave_entries: DailySheet['leave_entries'];
+  sick_entries: DailySheet['sick_entries'];
+  strength_entries: DailySheet['strength_entries'];
 }
+
+export const api = {
+  login: async (username: string, password: string): Promise<LoginResponse> => {
+    const res = await request<LoginResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setCsrfToken(res.csrf_token);
+    return res;
+  },
+  logout: async (): Promise<void> => {
+    await request<void>('/auth/logout', { method: 'POST' });
+    setCsrfToken('');
+  },
+  me: async (): Promise<LoginResponse> => {
+    const res = await request<LoginResponse>('/auth/me');
+    setCsrfToken(res.csrf_token);
+    return res;
+  },
+  getSession: async (): Promise<{ authenticated: boolean; user: UserProfile | null; csrf_token: string | null }> => {
+    const res = await request<{ authenticated: boolean; user: UserProfile | null; csrf_token: string | null }>(
+      '/auth/session',
+    );
+    if (res.csrf_token) {
+      setCsrfToken(res.csrf_token);
+    }
+    return res;
+  },
+  updateLanguage: (preferred_language: 'en' | 'hi' | 'mr'): Promise<UserProfile> =>
+    request<UserProfile>('/auth/language', {
+      method: 'PATCH',
+      body: JSON.stringify({ preferred_language }),
+    }),
+
+  listPosts: (activeOnly = false): Promise<PostBrief[]> =>
+    request<PostBrief[]>(`/posts?active_only=${activeOnly ? 'true' : 'false'}`),
+  createPost: (payload: { code: string; name: string; office_designation: string; is_active: boolean }): Promise<PostBrief> =>
+    request<PostBrief>('/posts', { method: 'POST', body: JSON.stringify(payload) }),
+  updatePost: (
+    postId: string,
+    payload: { name?: string; office_designation?: string; is_active?: boolean },
+  ): Promise<PostBrief> =>
+    request<PostBrief>(`/posts/${postId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  lookupSheet: (postId: string, dutyDate: string): Promise<SheetLookupResult> =>
+    request<SheetLookupResult>(`/sheets/lookup?post_id=${encodeURIComponent(postId)}&duty_date=${encodeURIComponent(dutyDate)}`),
+  listSheets: (params: Record<string, string | number | undefined> = {}): Promise<DailySheetSummary[]> => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') {
+        q.set(k, String(v));
+      }
+    }
+    const qs = q.toString();
+    return request<DailySheetSummary[]>(`/sheets${qs ? `?${qs}` : ''}`);
+  },
+  createSheet: (postId: string, dutyDate: string): Promise<DailySheet> =>
+    request<DailySheet>('/sheets', {
+      method: 'POST',
+      body: JSON.stringify({ post_id: postId, duty_date: dutyDate }),
+    }),
+  getSheet: (sheetId: string): Promise<DailySheet> => request<DailySheet>(`/sheets/${sheetId}`),
+  saveDraft: (sheetId: string, payload: SheetSavePayload): Promise<DailySheet> =>
+    request<DailySheet>(`/sheets/${sheetId}/draft`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  calculateStrength: (
+    sheetId: string,
+    strengthEntries: StaffStrengthEntry[],
+  ): Promise<{ strength_entries: StaffStrengthEntry[]; reconciliation: ReconciliationReport }> =>
+    request(`/sheets/${sheetId}/calculate-strength`, {
+      method: 'POST',
+      body: JSON.stringify({ strength_entries: strengthEntries }),
+    }),
+  submitSheet: (sheetId: string, lang: 'en' | 'hi' | 'mr', sheetData: SheetSavePayload): Promise<DailySheet> =>
+    request<DailySheet>(`/sheets/${sheetId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ lang, sheet_data: sheetData }),
+    }),
+  retryExcel: (sheetId: string, lang: 'en' | 'hi' | 'mr'): Promise<DailySheet> =>
+    request<DailySheet>(`/sheets/${sheetId}/retry-excel?lang=${lang}`, { method: 'POST' }),
+  reviseSheet: (
+    sheetId: string,
+    reason: string,
+    lang: 'en' | 'hi' | 'mr',
+    sheetData: SheetSavePayload,
+  ): Promise<DailySheet> =>
+    request<DailySheet>(`/sheets/${sheetId}/revise`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, lang, sheet_data: sheetData }),
+    }),
+
+  excelDownloadUrl: (sheetId: string, lang: string): string =>
+    `/api/v1/sheets/${sheetId}/excel?lang=${encodeURIComponent(lang)}`,
+  pdfDownloadUrl: (sheetId: string, lang: string): string =>
+    `/api/v1/sheets/${sheetId}/pdf?lang=${encodeURIComponent(lang)}`,
+
+  listRoles: (): Promise<RoleBrief[]> => request<RoleBrief[]>('/roles'),
+  listUsers: (): Promise<UserAdmin[]> => request<UserAdmin[]>('/users'),
+  createUser: (payload: {
+    username: string;
+    email: string;
+    full_name: string;
+    password: string;
+    can_access_all_posts: boolean;
+    role_codes: string[];
+    post_ids: string[];
+  }): Promise<UserAdmin> => request<UserAdmin>('/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (
+    userId: string,
+    payload: {
+      full_name?: string;
+      email?: string;
+      password?: string;
+      is_active?: boolean;
+      can_access_all_posts?: boolean;
+      role_codes?: string[];
+      post_ids?: string[];
+    },
+  ): Promise<UserAdmin> => request<UserAdmin>(`/users/${userId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  listAuditLogs: (action = ''): Promise<AuditLogItem[]> =>
+    request<AuditLogItem[]>(`/audit-logs${action ? `?action=${encodeURIComponent(action)}` : ''}`),
+};

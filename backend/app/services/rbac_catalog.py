@@ -1,115 +1,98 @@
-"""Canonical RBAC permission and default role definitions."""
+"""Role and permission catalog for RPF Desk RBAC."""
 
+from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
-PERMISSIONS: List[Tuple[str, str, str]] = [
-    ("dashboard:view", "dashboard", "View administrative dashboard"),
-    ("staff:view", "staff", "View staff roster and profiles"),
-    ("staff:view_contact", "staff", "View restricted staff contact details"),
-    ("staff:manage", "staff", "Create, update, and deactivate staff records"),
-    ("posts:view", "posts", "View RPF posts"),
-    ("posts:manage", "posts", "Create and edit RPF posts"),
-    ("locations:view", "locations", "View duty locations"),
-    ("locations:manage", "locations", "Create, edit, and deactivate duty locations"),
-    ("shifts:view", "shifts", "View shift configurations"),
-    ("shifts:manage", "shifts", "Configure shift timings and rules"),
-    ("rosters:view", "rosters", "View duty deployment rosters"),
-    ("rosters:create", "rosters", "Create new daily rosters"),
-    ("rosters:edit", "rosters", "Edit draft/returned roster assignments"),
-    ("rosters:submit", "rosters", "Submit rosters for approval"),
-    ("rosters:approve", "rosters", "Approve or return submitted rosters"),
-    ("rosters:publish", "rosters", "Publish approved rosters"),
-    ("rosters:revise", "rosters", "Revise published rosters with audit trail"),
-    ("leave:view", "leave", "View leave, rest, sick, and overstay records"),
-    ("leave:create", "leave", "Create and update pending leave/rest records"),
-    ("leave:approve", "leave", "Approve or reject leave/rest requests"),
-    ("outstation:view", "outstation", "View outstation and special duty deployments"),
-    ("outstation:manage", "outstation", "Create and update outstation deployments"),
-    ("imports:view", "imports", "View OCR duty chart import jobs"),
-    ("imports:create", "imports", "Upload duty chart scans for OCR extraction"),
-    ("imports:verify", "imports", "Verify OCR rows and commit as draft roster"),
-    ("reports:view", "reports", "View duty and register reports"),
-    ("reports:export", "reports", "Export PDF and Excel reports"),
-    ("users:manage", "users", "Manage application users and post assignments"),
-    ("roles:manage", "roles", "Manage roles and role permissions"),
-    ("audit:view", "audit", "View system audit logs"),
-    ("settings:manage", "settings", "Configure application-wide operational settings"),
+
+@dataclass(frozen=True)
+class PermissionDef:
+    code: str
+    module: str
+    description: str
+
+
+@dataclass(frozen=True)
+class RoleDef:
+    code: str
+    name: str
+    description: str
+    permissions: Tuple[str, ...]
+
+
+PERMISSIONS: List[PermissionDef] = [
+    PermissionDef("sheets.view", "sheets", "View daily and historical duty sheets for assigned posts"),
+    PermissionDef("sheets.create", "sheets", "Create new daily duty sheets for assigned posts"),
+    PermissionDef("sheets.edit_draft", "sheets", "Edit draft daily duty sheets"),
+    PermissionDef("sheets.submit", "sheets", "Submit and generate Excel for completed duty sheets"),
+    PermissionDef("sheets.revise", "sheets", "Create authorized revisions of submitted sheets"),
+    PermissionDef("sheets.export", "sheets", "Download Excel and PDF exports of duty sheets"),
+    PermissionDef("posts.view", "posts", "View RPF posts accessible to user"),
+    PermissionDef("posts.manage", "posts", "Create and update RPF posts"),
+    PermissionDef("users.manage", "users", "Create, update, deactivate users and assign roles/posts"),
+    PermissionDef("audit.view", "audit", "View operational audit history logs"),
+    PermissionDef("settings.manage", "settings", "Update user or application settings"),
 ]
 
-ROLE_DEFINITIONS: Dict[str, Dict[str, object]] = {
-    "admin": {
-        "name": "Administrator",
-        "description": "Full system administration across all RPF posts, users, roles, and settings.",
-        "permissions": [p[0] for p in PERMISSIONS],
-    },
-    "ipf": {
-        "name": "IPF / Authorized Approver",
-        "description": "Post commander / approver: manage authorized staff, approve and publish rosters, review audit logs.",
-        "permissions": [
-            "dashboard:view",
-            "staff:view",
-            "staff:view_contact",
-            "staff:manage",
-            "posts:view",
-            "locations:view",
-            "locations:manage",
-            "shifts:view",
-            "shifts:manage",
-            "rosters:view",
-            "rosters:create",
-            "rosters:edit",
-            "rosters:submit",
-            "rosters:approve",
-            "rosters:publish",
-            "rosters:revise",
-            "leave:view",
-            "leave:create",
-            "leave:approve",
-            "outstation:view",
-            "outstation:manage",
-            "imports:view",
-            "imports:create",
-            "imports:verify",
-            "reports:view",
-            "reports:export",
-            "audit:view",
-        ],
-    },
-    "duty_officer": {
-        "name": "Duty Officer",
-        "description": "Prepare daily rosters, manually assign staff, manage leave/outstation drafts, and submit for approval.",
-        "permissions": [
-            "dashboard:view",
-            "staff:view",
-            "posts:view",
-            "locations:view",
-            "shifts:view",
-            "rosters:view",
-            "rosters:create",
-            "rosters:edit",
-            "rosters:submit",
-            "leave:view",
-            "leave:create",
-            "outstation:view",
-            "outstation:manage",
-            "imports:view",
-            "imports:create",
-            "imports:verify",
-            "reports:view",
-            "reports:export",
-        ],
-    },
-    "viewer": {
-        "name": "Viewer",
-        "description": "Read-only access to published rosters and permitted reports for authorized posts.",
-        "permissions": [
-            "dashboard:view",
-            "staff:view",
-            "posts:view",
-            "locations:view",
-            "shifts:view",
-            "rosters:view",
-            "reports:view",
-        ],
-    },
-}
+ROLES: List[RoleDef] = [
+    RoleDef(
+        code="admin",
+        name="Administrator",
+        description="Full administrative control across posts, users, sheets, and audit logs",
+        permissions=(
+            "sheets.view",
+            "sheets.create",
+            "sheets.edit_draft",
+            "sheets.submit",
+            "sheets.revise",
+            "sheets.export",
+            "posts.view",
+            "posts.manage",
+            "users.manage",
+            "audit.view",
+            "settings.manage",
+        ),
+    ),
+    RoleDef(
+        code="approver",
+        name="IPF / Authorized Approver",
+        description="Create, edit, submit, revise, and export duty sheets plus audit review",
+        permissions=(
+            "sheets.view",
+            "sheets.create",
+            "sheets.edit_draft",
+            "sheets.submit",
+            "sheets.revise",
+            "sheets.export",
+            "posts.view",
+            "audit.view",
+            "settings.manage",
+        ),
+    ),
+    RoleDef(
+        code="duty_officer",
+        name="Duty Officer",
+        description="Create, edit drafts, submit daily duty sheets, and export assigned post registers",
+        permissions=(
+            "sheets.view",
+            "sheets.create",
+            "sheets.edit_draft",
+            "sheets.submit",
+            "sheets.export",
+            "posts.view",
+            "settings.manage",
+        ),
+    ),
+    RoleDef(
+        code="viewer",
+        name="Viewer",
+        description="Read-only access to submitted/published duty sheets and exports",
+        permissions=(
+            "sheets.view",
+            "sheets.export",
+            "posts.view",
+            "settings.manage",
+        ),
+    ),
+]
+
+ROLE_MAP: Dict[str, RoleDef] = {role.code: role for role in ROLES}

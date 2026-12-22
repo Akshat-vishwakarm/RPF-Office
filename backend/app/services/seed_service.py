@@ -1,449 +1,318 @@
-"""Idempotent synthetic demonstration database seeder.
+"""Idempotent seeding for RBAC roles, permissions, synthetic posts, and demo users."""
 
-NOTE: All personnel names, employee codes, posts, locations, and credentials seeded
-by this module are strictly fictional demonstration data for development and testing.
-"""
-
-from datetime import date, time, timedelta
-from typing import Dict, List
+from datetime import date
+from typing import Dict
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
-from app.models import (
-    Assignment,
-    DutyLocation,
-    ExternalDeployment,
-    LeaveRecord,
-    Permission,
+from app.models.auth import Permission, Role, User
+from app.models.register import (
+    DailySheet,
+    DutyEntry,
+    LeaveEntry,
     Post,
-    Rank,
-    Role,
-    RolePermission,
-    Roster,
-    RosterApproval,
-    Shift,
-    Staff,
-    SystemSetting,
-    User,
-    UserPost,
-    UserPreference,
-    UserRole,
+    RestEntry,
+    SickOverstayEntry,
+    StaffStrengthEntry,
 )
-from app.services.rbac_catalog import PERMISSIONS, ROLE_DEFINITIONS
+from app.services.rbac_catalog import PERMISSIONS, ROLES
+from app.services.sheet_template import (
+    ADDITIONAL_DUTY_ROWS,
+    DEFAULT_LEAVE_ROW_COUNT,
+    DEFAULT_OUTSTATION_SLOTS,
+    DEFAULT_REST_ROW_COUNT,
+    DEFAULT_SICK_ROW_COUNT,
+    MAIN_DUTY_ROWS,
+    STRENGTH_ROWS,
+    build_default_header_title,
+    compute_day_name,
+    default_night_shift_date_label,
+)
 
-DEMO_USER_PASSWORD = "RpfDemo@2026!"
-
-SYNTHETIC_RANKS = [
-    ("IPF", "Inspector Protection Force", 1),
-    ("SI", "Sub-Inspector", 2),
-    ("ASI", "Assistant Sub-Inspector", 3),
-    ("HC", "Head Constable", 4),
-    ("CT", "Constable", 5),
-]
-
-SYNTHETIC_POSTS = [
-    {
-        "code": "BUD",
-        "name": "Badlapur RPF Post (Demo)",
-        "division": "Demo Suburban Division",
-        "sanctioned_strength": 24,
-        "address": "Demo Railway Yard Complex, Badlapur Sector",
-    },
-    {
-        "code": "VGI",
-        "name": "Vangani RPF Outpost (Demo)",
-        "division": "Demo Suburban Division",
-        "sanctioned_strength": 10,
-        "address": "Demo Outpost Complex, Vangani Sector",
-    },
-]
-
-SYNTHETIC_LOCATIONS_BUD = [
-    ("BUD-ROZ", "Shift In-charge & Roznamcha", "Control desk and daily diary supervision", 1, 10),
-    ("BUD-CCTV", "CCTV Control Room", "Station surveillance console monitoring", 1, 20),
-    ("BUD-LOCK", "Lock-up & Arrest Duty", "Custody watch and arrest register duty", 1, 30),
-    ("BUD-PF3", "BUD PF 3", "Platform 3 patrol and passenger safety", 1, 40),
-    ("BUD-PF12", "BUD PF 1 & 2", "Platforms 1 & 2 concourse and FOB watch", 2, 50),
-    ("BUD-PRS", "BUD PRS & C&A", "Reservation counter and circulating area", 1, 60),
-    ("BUD-LOOP", "BUD Loop Line / Fatka Point", "Yard perimeter and anti-trespass point", 1, 70),
-    ("BUD-SHELL", "Shell Station", "Outlying yard inspection point", 1, 80),
-    ("BUD-ABH", "ABH–BUD Section", "Track patrol section A", 1, 90),
-    ("BUD-SHL", "BUD–SHELU Section", "Track patrol section B", 1, 100),
-]
-
-SYNTHETIC_LOCATIONS_VGI = [
-    ("VGI-KYN", "VGI PFs KYN Side & Siding", "Vangani north platform and siding watch", 1, 10),
-    ("VGI-KJT", "VGI PFs KJT Side & Siding", "Vangani south platform and siding watch", 1, 20),
-]
-
-SYNTHETIC_SHIFTS = [
-    ("NIGHT", "Night", time(19, 0), time(7, 0), True, 720, 8, 10),
-    ("MORNING", "Morning", time(7, 0), time(15, 0), False, 480, 8, 20),
-    ("EVENING", "Evening", time(15, 0), time(23, 0), False, 480, 8, 30),
-]
-
-# Strictly synthetic demonstration identities
-SYNTHETIC_STAFF_BUD = [
-    ("DEMO-BUD-001", "Vikram Kulkarni", "IPF", "9000010001"),
-    ("DEMO-BUD-002", "Aarav Deshmukh", "SI", "9000010002"),
-    ("DEMO-BUD-003", "Priya Joshi", "SI", "9000010003"),
-    ("DEMO-BUD-004", "Suresh Patil", "ASI", "9000010004"),
-    ("DEMO-BUD-005", "Rohan Shinde", "ASI", "9000010005"),
-    ("DEMO-BUD-006", "Kiran Pawar", "HC", "9000010006"),
-    ("DEMO-BUD-007", "Manoj More", "HC", "9000010007"),
-    ("DEMO-BUD-008", "Deepak Jadhav", "HC", "9000010008"),
-    ("DEMO-BUD-009", "Neha Sawant", "HC", "9000010009"),
-    ("DEMO-BUD-010", "Sanjay Chavan", "CT", "9000010010"),
-    ("DEMO-BUD-011", "Anil Gaikwad", "CT", "9000010011"),
-    ("DEMO-BUD-012", "Pooja Kamble", "CT", "9000010012"),
-    ("DEMO-BUD-013", "Rajesh Nikam", "CT", "9000010013"),
-    ("DEMO-BUD-014", "Sunil Bhoir", "CT", "9000010014"),
-    ("DEMO-BUD-015", "Kavita Salunkhe", "CT", "9000010015"),
-    ("DEMO-BUD-016", "Mahesh Bhosale", "CT", "9000010016"),
-    ("DEMO-BUD-017", "Prakash Thorat", "CT", "9000010017"),
-    ("DEMO-BUD-018", "Ganesh Kale", "CT", "9000010018"),
-]
-
-SYNTHETIC_STAFF_VGI = [
-    ("DEMO-VGI-001", "Sneha Mane", "ASI", "9000020001"),
-    ("DEMO-VGI-002", "Vivek Rane", "HC", "9000020002"),
-    ("DEMO-VGI-003", "Nitin Shirke", "CT", "9000020003"),
-    ("DEMO-VGI-004", "Ashok Mahajan", "CT", "9000020004"),
-    ("DEMO-VGI-005", "Snehal Kadam", "CT", "9000020005"),
-    ("DEMO-VGI-006", "Sachin Londhe", "CT", "9000020006"),
-]
+DEMO_PASSWORD = "RpfDeskDemo@2026!"
 
 
-def seed_rbac_and_settings(db: Session) -> Dict[str, Role]:
-    """Ensure canonical permissions, roles, ranks, and default settings exist."""
-    perm_map: Dict[str, Permission] = {}
-    for code, module, desc in PERMISSIONS:
-        perm = db.scalar(select(Permission).where(Permission.code == code))
-        if not perm:
-            perm = Permission(code=code, module=module, description=desc)
+def seed_rbac_and_demo_data(db: Session, *, include_demo_sheet: bool = True) -> Dict[str, int]:
+    """Ensure baseline permissions, roles, synthetic posts, and synthetic users exist."""
+    counts = {"permissions": 0, "roles": 0, "posts": 0, "users": 0, "sheets": 0}
+
+    # 1. Permissions
+    perm_by_code: Dict[str, Permission] = {
+        p.code: p for p in db.scalars(select(Permission)).all()
+    }
+    for pdef in PERMISSIONS:
+        if pdef.code not in perm_by_code:
+            perm = Permission(code=pdef.code, module=pdef.module, description=pdef.description)
             db.add(perm)
             db.flush()
-        perm_map[code] = perm
+            perm_by_code[pdef.code] = perm
+            counts["permissions"] += 1
 
-    role_map: Dict[str, Role] = {}
-    for rcode, rdata in ROLE_DEFINITIONS.items():
-        role = db.scalar(select(Role).where(Role.code == rcode))
+    # 2. Roles
+    role_by_code: Dict[str, Role] = {r.code: r for r in db.scalars(select(Role)).all()}
+    for rdef in ROLES:
+        role = role_by_code.get(rdef.code)
         if not role:
-            role = Role(
-                code=rcode,
-                name=str(rdata["name"]),
-                description=str(rdata["description"]),
-                is_system=True,
-            )
+            role = Role(code=rdef.code, name=rdef.name, description=rdef.description)
             db.add(role)
             db.flush()
-        existing_perm_ids = set(
-            db.scalars(select(RolePermission.permission_id).where(RolePermission.role_id == role.id)).all()
-        )
-        for pcode in rdata["permissions"]:  # type: ignore[index]
-            perm = perm_map[pcode]
-            if perm.id not in existing_perm_ids:
-                db.add(RolePermission(role_id=role.id, permission_id=perm.id))
-        role_map[rcode] = role
+            role_by_code[rdef.code] = role
+            counts["roles"] += 1
+        target_perms = [perm_by_code[code] for code in rdef.permissions if code in perm_by_code]
+        role.permissions = target_perms
 
-    for code, name, order in SYNTHETIC_RANKS:
-        if not db.scalar(select(Rank).where(Rank.code == code)):
-            db.add(Rank(code=code, name=name, hierarchy_order=order, is_active=True))
-
-    defaults = {
-        "min_rest_hours_between_shifts": (
-            {"hours": 8, "enforce_hard_block": True},
-            "Minimum rest hours required between consecutive shifts for the same staff member.",
-        ),
-        "ocr_retention_days": (
-            {"days": 30},
-            "Retention period in days for uploaded paper duty chart source files.",
-        ),
-        "max_upload_size_mb": (
-            {"mb": 10},
-            "Maximum allowed file upload size in megabytes for OCR import.",
-        ),
-    }
-    for key, (val, desc) in defaults.items():
-        if not db.scalar(select(SystemSetting).where(SystemSetting.key == key)):
-            db.add(SystemSetting(key=key, value_json=val, description=desc))
-
-    db.flush()
-    return role_map
-
-
-def seed_demo_data(db: Session, *, include_sample_roster: bool = True) -> None:
-    """Populate synthetic demonstration posts, locations, shifts, staff, users, and sample records."""
-    role_map = seed_rbac_and_settings(db)
-
-    post_map: Dict[str, Post] = {}
-    for pdata in SYNTHETIC_POSTS:
-        post = db.scalar(select(Post).where(Post.code == pdata["code"]))
-        if not post:
-            post = Post(**pdata, is_active=True)
+    # 3. Synthetic RPF Posts
+    post_specs = [
+        {"code": "BUD", "name": "BADLAPUR", "office_designation": "IPF-BUD - HQ"},
+        {"code": "VGI", "name": "VANGANI", "office_designation": "ASI-VGI - OP"},
+    ]
+    post_by_code: Dict[str, Post] = {p.code: p for p in db.scalars(select(Post)).all()}
+    for spec in post_specs:
+        if spec["code"] not in post_by_code:
+            post = Post(
+                code=spec["code"],
+                name=spec["name"],
+                office_designation=spec["office_designation"],
+                is_active=True,
+            )
             db.add(post)
             db.flush()
-        post_map[post.code] = post
+            post_by_code[spec["code"]] = post
+            counts["posts"] += 1
 
-    rank_map = {r.code: r for r in db.scalars(select(Rank)).all()}
-
-    def ensure_locations(post: Post, rows: List[tuple]) -> List[DutyLocation]:
-        locs = []
-        for code, name, desc, req_staff, sort_ord in rows:
-            loc = db.scalar(
-                select(DutyLocation).where(DutyLocation.post_id == post.id, DutyLocation.name == name)
-            )
-            if not loc:
-                loc = DutyLocation(
-                    post_id=post.id,
-                    code=code,
-                    name=name,
-                    description=desc,
-                    default_required_staff=req_staff,
-                    sort_order=sort_ord,
-                    is_active=True,
-                )
-                db.add(loc)
-                db.flush()
-            locs.append(loc)
-        return locs
-
-    bud_locs = ensure_locations(post_map["BUD"], SYNTHETIC_LOCATIONS_BUD)
-    ensure_locations(post_map["VGI"], SYNTHETIC_LOCATIONS_VGI)
-
-    shift_map_by_post: Dict[str, Dict[str, Shift]] = {}
-    for pcode, post in post_map.items():
-        shift_map_by_post[pcode] = {}
-        for scode, sname, st, et, midnight, dur, rest_h, sord in SYNTHETIC_SHIFTS:
-            sh = db.scalar(select(Shift).where(Shift.post_id == post.id, Shift.code == scode))
-            if not sh:
-                sh = Shift(
-                    post_id=post.id,
-                    code=scode,
-                    name=sname,
-                    start_time=st,
-                    end_time=et,
-                    crosses_midnight=midnight,
-                    duration_minutes=dur,
-                    min_rest_hours=rest_h,
-                    sort_order=sord,
-                    is_active=True,
-                )
-                db.add(sh)
-                db.flush()
-            shift_map_by_post[pcode][scode] = sh
-
-    def ensure_staff(post: Post, rows: List[tuple]) -> List[Staff]:
-        staff_list = []
-        for emp_code, full_name, rank_code, phone in rows:
-            st = db.scalar(select(Staff).where(Staff.employee_code == emp_code))
-            if not st:
-                st = Staff(
-                    employee_code=emp_code,
-                    full_name=full_name,
-                    rank_id=rank_map[rank_code].id,
-                    post_id=post.id,
-                    status="active",
-                    phone=phone,
-                    email=f"{emp_code.lower()}@rpf-demo.example.com",
-                    joining_date=date(2021, 6, 15),
-                )
-                db.add(st)
-                db.flush()
-            staff_list.append(st)
-        return staff_list
-
-    bud_staff = ensure_staff(post_map["BUD"], SYNTHETIC_STAFF_BUD)
-    ensure_staff(post_map["VGI"], SYNTHETIC_STAFF_VGI)
-
-    demo_users = [
-        ("admin_demo", "admin.demo@rpf-demo.example.com", "Demo System Administrator", "admin", True, None, [post_map["BUD"], post_map["VGI"]]),
-        ("ipf_demo", "ipf.demo@rpf-demo.example.com", "Vikram Kulkarni (Demo IPF)", "ipf", False, post_map["BUD"], [post_map["BUD"], post_map["VGI"]]),
-        ("officer_demo", "officer.demo@rpf-demo.example.com", "Aarav Deshmukh (Demo Officer)", "duty_officer", False, post_map["BUD"], [post_map["BUD"]]),
-        ("viewer_demo", "viewer.demo@rpf-demo.example.com", "Demo Duty Viewer", "viewer", False, post_map["BUD"], [post_map["BUD"]]),
+    # 4. Synthetic Demo Users (never real employee identities)
+    user_specs = [
+        {
+            "username": "admin_demo",
+            "email": "admin_demo@rpf-desk.example.com",
+            "full_name": "Demo System Administrator",
+            "role_code": "admin",
+            "can_access_all_posts": True,
+            "post_codes": ["BUD", "VGI"],
+        },
+        {
+            "username": "approver_demo",
+            "email": "approver_demo@rpf-desk.example.com",
+            "full_name": "I. K. Kulkarni (Demo IPF)",
+            "role_code": "approver",
+            "can_access_all_posts": False,
+            "post_codes": ["BUD"],
+        },
+        {
+            "username": "officer_demo",
+            "email": "officer_demo@rpf-desk.example.com",
+            "full_name": "S. P. Deshmukh (Demo Duty Officer)",
+            "role_code": "duty_officer",
+            "can_access_all_posts": False,
+            "post_codes": ["BUD"],
+        },
+        {
+            "username": "viewer_demo",
+            "email": "viewer_demo@rpf-desk.example.com",
+            "full_name": "R. N. Jadhav (Demo Viewer)",
+            "role_code": "viewer",
+            "can_access_all_posts": False,
+            "post_codes": ["BUD"],
+        },
+        {
+            "username": "vgi_officer_demo",
+            "email": "vgi_officer_demo@rpf-desk.example.com",
+            "full_name": "M. B. Patil (Demo VGI Officer)",
+            "role_code": "duty_officer",
+            "can_access_all_posts": False,
+            "post_codes": ["VGI"],
+        },
     ]
 
-    user_map: Dict[str, User] = {}
-    pw_hash = hash_password(DEMO_USER_PASSWORD)
-    for uname, email, fname, rcode, all_posts, primary_post, assigned_posts in demo_users:
-        user = db.scalar(select(User).where(User.username == uname))
-        if not user:
+    user_by_username: Dict[str, User] = {u.username: u for u in db.scalars(select(User)).all()}
+    for uspec in user_specs:
+        if uspec["username"] not in user_by_username:
             user = User(
-                username=uname,
-                email=email,
-                full_name=fname,
-                password_hash=pw_hash,
+                username=uspec["username"],
+                email=uspec["email"],
+                full_name=uspec["full_name"],
+                password_hash=hash_password(DEMO_PASSWORD),
                 is_active=True,
-                can_access_all_posts=all_posts,
-                primary_post_id=primary_post.id if primary_post else None,
+                can_access_all_posts=uspec["can_access_all_posts"],
+                preferred_language="en",
             )
+            user.roles = [role_by_code[uspec["role_code"]]]
+            user.assigned_posts = [post_by_code[code] for code in uspec["post_codes"]]
             db.add(user)
             db.flush()
-            db.add(UserRole(user_id=user.id, role_id=role_map[rcode].id))
-            for ap in assigned_posts:
-                db.add(UserPost(user_id=user.id, post_id=ap.id))
-            db.add(
-                UserPreference(
-                    user_id=user.id,
-                    language="en",
-                    default_post_id=primary_post.id if primary_post else post_map["BUD"].id,
-                )
-            )
-            db.flush()
-        user_map[uname] = user
+            user_by_username[uspec["username"]] = user
+            counts["users"] += 1
 
-    if include_sample_roster:
-        today = date.today()
-        bud_post = post_map["BUD"]
-        existing_roster = db.scalar(
-            select(Roster).where(Roster.post_id == bud_post.id, Roster.roster_date == today)
+    # 5. Optional Fictional Sample Sheet (yesterday / historical reference)
+    if include_demo_sheet:
+        bud_post = post_by_code["BUD"]
+        demo_date = date(2026, 12, 21)
+        existing_sheet = db.scalar(
+            select(DailySheet).where(
+                DailySheet.post_id == bud_post.id,
+                DailySheet.duty_date == demo_date,
+            )
         )
-        if not existing_roster:
-            officer = user_map["officer_demo"]
-            ipf = user_map["ipf_demo"]
-            roster = Roster(
+        if not existing_sheet:
+            officer = user_by_username["officer_demo"]
+            sheet = DailySheet(
                 post_id=bud_post.id,
-                roster_date=today,
-                status="draft",
+                duty_date=demo_date,
+                day_name=compute_day_name(demo_date),
+                header_title=build_default_header_title(bud_post.name),
+                office_designation=bud_post.office_designation,
+                night_shift_label="19:00 TO 07:00",
+                night_shift_date_label=default_night_shift_date_label(demo_date),
+                morning_shift_label="07:00 TO 15:00",
+                evening_shift_label="15:00 TO 23:00",
+                status="submitted",
                 version=1,
-                notes="Synthetic demonstration daily duty deployment chart.",
+                current_revision_no=0,
+                reconciliation_warning=False,
                 created_by=officer.id,
+                submitted_by=officer.id,
             )
-            db.add(roster)
+
+            sample_main = {
+                0: ("ASI A. K. Joshi", "HC P. T. Pawar", "SI R. S. Sharma"),
+                1: ("CT V. K. More", "L/CT S. A. Kulkarni", "L/CT N. D. Shinde"),
+                2: ("CT D. M. Rao", "CT S. G. Kale", "CT M. R. Chavan"),
+                3: ("HC B. N. Yadav", "CT H. P. Verma", "CT K. L. Tiwari"),
+                4: ("CT R. V. Sawant", "HC G. S. Kadam", "CT P. D. Salve"),
+                5: ("CT S. K. Dubey", "CT A. B. Nair", "CT N. M. Bhoir"),
+                6: ("CT T. R. Gawde", "CT U. P. Bane", "CT J. S. Rane"),
+                7: ("HC M. L. Solanki", "CT D. K. Gupta", "CT O. P. Chauhan"),
+                8: ("CT C. P. Tripathi", "CT Y. N. Mishra", "CT B. S. Tomar"),
+                9: ("CT L. R. Thakur", "CT V. S. Negi", "CT P. B. Rawat"),
+                10: ("CT E. K. Mathew", "CT F. A. Shaikh", "CT Z. H. Khan"),
+                11: ("ASI D. V. Lokhande + 1 CT", "HC S. R. Kamble + 1 CT", "SI K. M. Naik + 1 CT"),
+            }
+
+            row_order = 1
+            for idx, row in enumerate(MAIN_DUTY_ROWS):
+                s1, s2, s3 = sample_main.get(idx, ("", "", ""))
+                sheet.duty_entries.append(
+                    DutyEntry(
+                        section="main",
+                        row_order=row_order,
+                        serial_label=row["serial_label"],
+                        beat_name=row["beat_name"],
+                        beat_subtext="",
+                        is_merged_shifts=False,
+                        is_outstation_list=False,
+                        shift_1_text=s1,
+                        shift_2_text=s2,
+                        shift_3_text=s3,
+                        merged_text="",
+                        outstation_items=[],
+                    )
+                )
+                row_order += 1
+
+            for row in ADDITIONAL_DUTY_ROWS:
+                if row["is_outstation_list"]:
+                    out_items = [
+                        {"serial": "01", "text": "CT P. S. Thorat - CPDS(D) Team"},
+                        {"serial": "02", "text": "HC R. B. Mane - DIG Security Aid"},
+                        {"serial": "03", "text": "CT K. V. Gharat - Training Centre"},
+                        {"serial": "04", "text": ""},
+                        {"serial": "05", "text": ""},
+                    ]
+                else:
+                    out_items = []
+
+                beat_subtext = "05112/05210" if row["beat_name"] == "Local Divyang Coach T/E" else ""
+                merged_val = ""
+                if row["beat_name"] == "Local Divyang Coach T/E":
+                    merged_val = "CT G. R. Salunkhe (07:00-15:00)"
+                elif row["beat_name"] == "T/E DUTY":
+                    merged_val = "Train Escort DN/UP Demo Special (CT A. S. Shetty)"
+
+                s1_val = "ASI S. B. Mohite" if row["beat_name"] == "ABH Out Post ULNR STN" else ""
+                s2_val = "CT R. K. Mhatre" if row["beat_name"] == "Court" else ""
+
+                sheet.duty_entries.append(
+                    DutyEntry(
+                        section="additional",
+                        row_order=row_order,
+                        serial_label=row["serial_label"],
+                        beat_name=row["beat_name"],
+                        beat_subtext=beat_subtext,
+                        is_merged_shifts=row["is_merged_shifts"],
+                        is_outstation_list=row["is_outstation_list"],
+                        shift_1_text=s1_val,
+                        shift_2_text=s2_val,
+                        shift_3_text="",
+                        merged_text=merged_val,
+                        outstation_items=out_items,
+                    )
+                )
+                row_order += 1
+
+            sample_rest = {
+                1: ("CT S. D. Wagh", "CR-01", "21/12/2026"),
+                2: ("HC M. P. Shinde", "R-01", "21/12/2026"),
+            }
+            for i in range(1, DEFAULT_REST_ROW_COUNT + 1):
+                name, tp, ft = sample_rest.get(i, ("", "", ""))
+                sheet.rest_entries.append(
+                    RestEntry(row_order=i, serial_no=i, employee_name=name, type_period=tp, from_to=ft)
+                )
+
+            sample_leave = {
+                1: ("CT A. M. Bhosale", "CL-03", "20/12 - 22/12/2026"),
+                2: ("HC R. T. Jagtap", "LAP-05", "18/12 - 22/12/2026"),
+                3: ("CT N. B. Pawar", "CL-02", "21/12 - 22/12/2026"),
+                4: ("CT V. G. Dighe", "LAP-07", "17/12 - 23/12/2026"),
+                5: ("ASI K. R. Sathe", "CL-03", "20/12 - 22/12/2026"),
+                6: ("CT H. S. Sonawane", "CL-02", "21/12 - 22/12/2026"),
+                7: ("CT P. M. Shirke", "LAP-04", "19/12 - 22/12/2026"),
+            }
+            for i in range(1, DEFAULT_LEAVE_ROW_COUNT + 1):
+                name, tp, ft = sample_leave.get(i, ("", "", ""))
+                sheet.leave_entries.append(
+                    LeaveEntry(row_order=i, serial_no=i, employee_name=name, type_period=tp, from_to=ft)
+                )
+
+            sample_sick = {
+                1: ("CT D. S. Gaikwad", "Rly Hosp KYN / Sick", "19/12/2026 - Cont."),
+            }
+            for i in range(1, DEFAULT_SICK_ROW_COUNT + 1):
+                name, sp, ft = sample_sick.get(i, ("", "", ""))
+                sheet.sick_entries.append(
+                    SickOverstayEntry(row_order=i, serial_no=i, employee_name=name, status_period=sp, from_to=ft)
+                )
+
+            sample_strength = {
+                "sanctioned": (1, 1, 5, 13, 35, 55),
+                "present": (1, 1, 4, 11, 26, 43),
+                "rest_cr": (0, 0, 0, 0, 0, 0),
+                "leave": (0, 0, 1, 1, 5, 7),
+                "sick": (0, 0, 0, 0, 1, 1),
+                "os_absent": (0, 0, 0, 0, 0, 0),
+                "total_present": (1, 1, 3, 10, 20, 35),
+            }
+            for idx, srow in enumerate(STRENGTH_ROWS, start=1):
+                vals = sample_strength[srow["key"]]
+                sheet.strength_entries.append(
+                    StaffStrengthEntry(
+                        row_order=idx,
+                        particular_key=srow["key"],
+                        particular_label=srow["label"],
+                        ipf=vals[0],
+                        si=vals[1],
+                        asi=vals[2],
+                        hc=vals[3],
+                        ct=vals[4],
+                        total=vals[5],
+                    )
+                )
+
+            db.add(sheet)
             db.flush()
-
-            shifts_bud = shift_map_by_post["BUD"]
-            sample_assignments = [
-                (bud_locs[0], shifts_bud["MORNING"], bud_staff[1], "Shift desk supervision"),
-                (bud_locs[1], shifts_bud["MORNING"], bud_staff[5], "Console duty"),
-                (bud_locs[2], shifts_bud["MORNING"], bud_staff[9], "Lock-up guard"),
-                (bud_locs[4], shifts_bud["MORNING"], bud_staff[10], "Main platform patrol"),
-                (bud_locs[1], shifts_bud["EVENING"], bud_staff[6], "Evening surveillance"),
-                (bud_locs[4], shifts_bud["EVENING"], bud_staff[11], "Evening platform patrol"),
-                (bud_locs[0], shifts_bud["NIGHT"], bud_staff[3], "Night Roznamcha"),
-                (bud_locs[3], shifts_bud["NIGHT"], bud_staff[12], "PF 3 night beat"),
-            ]
-            for loc, sh, st, note in sample_assignments:
-                db.add(
-                    Assignment(
-                        roster_id=roster.id,
-                        post_id=bud_post.id,
-                        roster_date=today,
-                        duty_location_id=loc.id,
-                        shift_id=sh.id,
-                        staff_id=st.id,
-                        notes=note,
-                        source_type="manual",
-                        created_by=officer.id,
-                    )
-                )
-
-            # Yesterday published demo roster for immediate report & viewer verification
-            yesterday = today - timedelta(days=1)
-            if not db.scalar(select(Roster).where(Roster.post_id == bud_post.id, Roster.roster_date == yesterday)):
-                y_roster = Roster(
-                    post_id=bud_post.id,
-                    roster_date=yesterday,
-                    status="published",
-                    version=3,
-                    notes="Previous day published demonstration roster.",
-                    created_by=officer.id,
-                    submitted_by=officer.id,
-                    approved_by=ipf.id,
-                    published_by=ipf.id,
-                )
-                db.add(y_roster)
-                db.flush()
-                db.add(
-                    Assignment(
-                        roster_id=y_roster.id,
-                        post_id=bud_post.id,
-                        roster_date=yesterday,
-                        duty_location_id=bud_locs[1].id,
-                        shift_id=shifts_bud["MORNING"].id,
-                        staff_id=bud_staff[5].id,
-                        source_type="manual",
-                        created_by=officer.id,
-                    )
-                )
-                db.add(
-                    RosterApproval(
-                        roster_id=y_roster.id,
-                        action="published",
-                        from_status="approved",
-                        to_status="published",
-                        actor_id=ipf.id,
-                        remarks="Approved and published for demonstration.",
-                    )
-                )
-
-            # Sample leave, rest, sick, and outstation demonstration records
-            db.add(
-                LeaveRecord(
-                    post_id=bud_post.id,
-                    staff_id=bud_staff[13].id,
-                    category="CL",
-                    start_date=today,
-                    end_date=today + timedelta(days=2),
-                    reason="Family personal leave (Demo)",
-                    status="approved",
-                    created_by=officer.id,
-                    approved_by=ipf.id,
-                )
-            )
-            db.add(
-                LeaveRecord(
-                    post_id=bud_post.id,
-                    staff_id=bud_staff[14].id,
-                    category="R",
-                    start_date=today,
-                    end_date=today,
-                    reason="Weekly rest (Demo)",
-                    status="approved",
-                    created_by=officer.id,
-                    approved_by=ipf.id,
-                )
-            )
-            db.add(
-                LeaveRecord(
-                    post_id=bud_post.id,
-                    staff_id=bud_staff[15].id,
-                    category="SICK",
-                    start_date=today,
-                    end_date=today + timedelta(days=1),
-                    reason="Medical rest (Demo)",
-                    status="approved",
-                    created_by=officer.id,
-                    approved_by=ipf.id,
-                )
-            )
-            db.add(
-                LeaveRecord(
-                    post_id=bud_post.id,
-                    staff_id=bud_staff[16].id,
-                    category="CR",
-                    start_date=today + timedelta(days=1),
-                    end_date=today + timedelta(days=1),
-                    reason="Compensatory rest request (Demo)",
-                    status="pending",
-                    created_by=officer.id,
-                )
-            )
-            db.add(
-                ExternalDeployment(
-                    post_id=bud_post.id,
-                    staff_id=bud_staff[17].id,
-                    assignment_type="training",
-                    destination="Zonal Training Centre (Demo)",
-                    start_date=today,
-                    end_date=today + timedelta(days=4),
-                    reference_no="DEMO/TRG/2026/014",
-                    status="active",
-                    remarks="Refresher drill course (Demo)",
-                    created_by=officer.id,
-                )
-            )
+            counts["sheets"] += 1
 
     db.commit()
+    return counts

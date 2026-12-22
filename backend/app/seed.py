@@ -1,13 +1,13 @@
-"""CLI entry point to seed synthetic demonstration data idempotently."""
+"""CLI entry point to seed RPF Desk RBAC, synthetic posts, users, and sample register."""
 
 from app.core.database import SessionLocal
-from app.services.seed_service import seed_demo_data
+from app.services.seed_service import seed_rbac_and_demo_data
 
 
 def main() -> None:
     with SessionLocal() as db:
-        seed_demo_data(db, include_sample_roster=True)
-    print("Synthetic demonstration data seeded successfully.")
+        result = seed_rbac_and_demo_data(db, include_demo_sheet=True)
+        print(f"Seed complete: {result}")
 
 
 if __name__ == "__main__":

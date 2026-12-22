@@ -1,33 +1,22 @@
-import i18n from 'i18next'
-import { initReactI18next } from 'react-i18next'
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
 
-import enTranslation from './locales/en/translation.json'
-import hiTranslation from './locales/hi/translation.json'
-import mrTranslation from './locales/mr/translation.json'
+import enTranslation from './locales/en/translation.json';
+import hiTranslation from './locales/hi/translation.json';
+import mrTranslation from './locales/mr/translation.json';
 
-export type SupportedLanguage = 'en' | 'hi' | 'mr'
+const STORAGE_KEY = 'rpf_desk_language';
 
-const STORAGE_KEY = 'rpf_language'
-
-export function getSavedLanguage(): SupportedLanguage {
+function getInitialLanguage(): string {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
+    const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'en' || saved === 'hi' || saved === 'mr') {
-      return saved
+      return saved;
     }
   } catch {
-    // Ignore storage unavailability in restricted environments
+    // ignore storage errors
   }
-  return 'en'
-}
-
-export function saveLanguagePreference(lang: SupportedLanguage): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, lang)
-  } catch {
-    // Ignore storage unavailability
-  }
-  document.documentElement.lang = lang
+  return 'en';
 }
 
 i18n.use(initReactI18next).init({
@@ -36,13 +25,19 @@ i18n.use(initReactI18next).init({
     hi: { translation: hiTranslation },
     mr: { translation: mrTranslation },
   },
-  lng: getSavedLanguage(),
+  lng: getInitialLanguage(),
   fallbackLng: 'en',
   interpolation: {
     escapeValue: false,
   },
-})
+});
 
-document.documentElement.lang = i18n.language
+export function persistLocalLanguage(lang: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, lang);
+  } catch {
+    // ignore
+  }
+}
 
-export default i18n
+export default i18n;

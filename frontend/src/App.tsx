@@ -1,179 +1,46 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './hooks/useAuth';
+import { DeskLayout } from './layouts/DeskLayout';
+import { AdminPage } from './pages/AdminPage';
+import { DailySheetsPage } from './pages/DailySheetsPage';
+import { LoginPage } from './pages/LoginPage';
+import { PastSheetsPage } from './pages/PastSheetsPage';
+import { SheetEditorPage } from './pages/SheetEditorPage';
 
-import { AuthProvider } from './hooks/useAuth'
-import { ToastProvider } from './hooks/useToast'
-import { AppLayout } from './layouts/AppLayout'
-import { ProtectedRoute } from './components/ProtectedRoute'
-import { LoginPage } from './pages/LoginPage'
-import { DashboardPage } from './pages/DashboardPage'
-import { StaffListPage } from './pages/StaffListPage'
-import { StaffDetailPage } from './pages/StaffDetailPage'
-import { DutyLocationsPage } from './pages/DutyLocationsPage'
-import { ShiftsPage } from './pages/ShiftsPage'
-import { RostersListPage } from './pages/RostersListPage'
-import { RosterEditorPage } from './pages/RosterEditorPage'
-import { LeavePage } from './pages/LeavePage'
-import { OutstationPage } from './pages/OutstationPage'
-import { ImportDutyChartPage } from './pages/ImportDutyChartPage'
-import { ReportsPage } from './pages/ReportsPage'
-import { UsersPage } from './pages/UsersPage'
-import { AuditLogsPage } from './pages/AuditLogsPage'
-import { SettingsPage } from './pages/SettingsPage'
+function AppRoutes() {
+  const { user, loading } = useAuth();
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      staleTime: 15_000,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-sm text-slate-600">
+        Loading RPF Desk...
+      </div>
+    );
+  }
 
-function ProtectedPage({
-  permission,
-  children,
-}: {
-  permission?: string
-  children: React.ReactNode
-}) {
+  if (!user) {
+    return <LoginPage />;
+  }
+
   return (
-    <ProtectedRoute>
-      <AppLayout>
-        <ProtectedRoute permission={permission}>{children}</ProtectedRoute>
-      </AppLayout>
-    </ProtectedRoute>
-  )
+    <DeskLayout>
+      <Routes>
+        <Route path="/" element={<DailySheetsPage />} />
+        <Route path="/sheets/:sheetId" element={<SheetEditorPage />} />
+        <Route path="/past" element={<PastSheetsPage />} />
+        <Route path="/admin" element={<AdminPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </DeskLayout>
+  );
 }
 
-export function App() {
+export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route
-                path="/"
-                element={
-                  <ProtectedPage permission="dashboard:view">
-                    <DashboardPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/staff"
-                element={
-                  <ProtectedPage permission="staff:view">
-                    <StaffListPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/staff/:staffId"
-                element={
-                  <ProtectedPage permission="staff:view">
-                    <StaffDetailPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/rosters"
-                element={
-                  <ProtectedPage permission="rosters:view">
-                    <RostersListPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/rosters/:rosterId"
-                element={
-                  <ProtectedPage permission="rosters:view">
-                    <RosterEditorPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/locations"
-                element={
-                  <ProtectedPage permission="locations:view">
-                    <DutyLocationsPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/shifts"
-                element={
-                  <ProtectedPage permission="shifts:view">
-                    <ShiftsPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/leave"
-                element={
-                  <ProtectedPage permission="leave:view">
-                    <LeavePage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/outstation"
-                element={
-                  <ProtectedPage permission="outstation:view">
-                    <OutstationPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/imports"
-                element={
-                  <ProtectedPage permission="imports:view">
-                    <ImportDutyChartPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/reports"
-                element={
-                  <ProtectedPage permission="reports:view">
-                    <ReportsPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/users"
-                element={
-                  <ProtectedPage permission="users:manage">
-                    <UsersPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/audit"
-                element={
-                  <ProtectedPage permission="audit:view">
-                    <AuditLogsPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  <ProtectedPage>
-                    <SettingsPage />
-                  </ProtectedPage>
-                }
-              />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </BrowserRouter>
-        </AuthProvider>
-      </ToastProvider>
-    </QueryClientProvider>
-  )
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
+  );
 }
-
-export default App

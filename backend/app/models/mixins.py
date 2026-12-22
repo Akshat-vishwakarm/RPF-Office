@@ -1,4 +1,4 @@
-"""Reusable SQLAlchemy ORM mixins for UUID primary keys and UTC timestamps."""
+"""ORM model mixins for UUID keys and UTC timestamps."""
 
 import uuid
 from datetime import datetime, timezone
@@ -9,13 +9,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 
 def utc_now() -> datetime:
-    """Return timezone-aware current UTC datetime."""
     return datetime.now(timezone.utc)
 
 
 class UUIDPrimaryKeyMixin:
-    """UUIDv4 primary key column."""
-
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
@@ -24,8 +21,6 @@ class UUIDPrimaryKeyMixin:
 
 
 class TimestampMixin:
-    """Created and updated UTC timestamp columns."""
-
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,

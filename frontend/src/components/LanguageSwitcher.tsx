@@ -1,41 +1,43 @@
-import { Globe } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next';
+import { useAuth } from '../hooks/useAuth';
 
-import { useAuth } from '../hooks/useAuth'
-import type { SupportedLanguage } from '../i18n'
-
-const LANGUAGES: Array<{ code: SupportedLanguage; label: string }> = [
+const LANGUAGES: Array<{ code: 'en' | 'hi' | 'mr'; label: string }> = [
   { code: 'en', label: 'English' },
   { code: 'hi', label: 'हिन्दी' },
   { code: 'mr', label: 'मराठी' },
-]
+];
 
 export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
-  const { i18n } = useTranslation()
-  const { changeLanguage } = useAuth()
-  const current = (i18n.language || 'en').slice(0, 2) as SupportedLanguage
+  const { i18n } = useTranslation();
+  const { switchLanguage } = useAuth();
+  const current = (i18n.language || 'en').slice(0, 2);
 
   return (
-    <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5">
-      {!compact && <Globe className="ml-1.5 h-3.5 w-3.5 text-slate-500" />}
+    <div
+      className="inline-flex items-center rounded border border-slate-500/60 bg-slate-900/40 p-0.5 text-xs"
+      role="group"
+      aria-label="Language switcher"
+    >
       {LANGUAGES.map((lang) => {
-        const active = current === lang.code
+        const active = current === lang.code;
         return (
           <button
             key={lang.code}
             type="button"
-            onClick={() => void changeLanguage(lang.code)}
-            data-testid={`lang-btn-${lang.code}`}
-            className={`rounded px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            onClick={() => void switchLanguage(lang.code)}
+            data-testid={`lang-${lang.code}`}
+            className={`px-2 py-1 rounded-sm font-medium transition-colors cursor-pointer ${
               active
-                ? 'bg-[#0F2942] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-slate-200/70'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : compact
+                  ? 'text-slate-200 hover:bg-slate-700/70'
+                  : 'text-slate-100 hover:bg-slate-700/70'
             }`}
           >
             {lang.label}
           </button>
-        )
+        );
       })}
     </div>
-  )
+  );
 }

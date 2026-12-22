@@ -1,102 +1,113 @@
-"""Authentication, RBAC, CSRF, inactive account, and cross-post IDOR tests."""
+"""Authentication, session revocation, CSRF, RBAC, and cross-post IDOR tests."""
 
-from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.models.register import AuditLog, Post
+from app.services.seed_service import DEMO_PASSWORD
 from tests.conftest import login_as
 
 
-def test_health_endpoint(client: TestClient):
-    res = client.get("/api/v1/health")
-    assert res.status_code == 200
-    assert res.json()["status"] == "ok"
+def test_login_valid_and_invalid_credentials_audit(client, db_session: Session) -> None:
+    bad = client.post("/api/v1/auth/login", json={"username": "officer_demo", "password": "WrongPassword1!"})
+    assert bad.status_code == 401
+
+    csrf = login_as(client, "officer_demo", DEMO_PASSWORD)
+    assert csrf
+
+    me = client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.json()["user"]["username"] == "officer_demo"
+
+    logs = db_session.scalars(select(AuditLog).order_by(AuditLog.created_at.desc())).all()
+    actions = [log.action for log in logs]
+    assert "auth.login_failed" in actions
+    assert "auth.login_success" in actions
 
 
-def test_unauthenticated_blocked(client: TestClient):
-    res = client.get("/api/v1/staff")
-    assert res.status_code == 401
+def test_csrf_required_on_state_changing_endpoints(client, db_session: Session) -> None:
+    csrf = login_as(client, "officer_demo")
+    bud = db_session.scalar(select(Post).where(Post.code == "BUD"))
 
-
-def test_invalid_login_rejected(client: TestClient):
-    res = client.post(
-        "/api/v1/auth/login",
-        json={"username": "officer_demo", "password": "WrongPassword123"},
+    no_csrf = client.post(
+        "/api/v1/sheets",
+        json={"post_id": str(bud.id), "duty_date": "2026-12-22"},
     )
-    assert res.status_code == 401
+    assert no_csrf.status_code == 403
+    assert "CSRF" in no_csrf.json()["detail"]
+
+    ok = client.post(
+        "/api/v1/sheets",
+        headers={"X-CSRF-Token": csrf},
+        json={"post_id": str(bud.id), "duty_date": "2026-12-22"},
+    )
+    assert ok.status_code == 201
 
 
-def test_csrf_required_for_mutations(client: TestClient):
-    me = login_as(client, "admin_demo")
-    assert "admin" in me["roles"]
+def test_deactivated_user_rejected_and_sessions_revoked(client, db_session: Session) -> None:
+    # Login as viewer first
+    viewer_csrf = login_as(client, "viewer_demo")
+    assert client.get("/api/v1/auth/me").status_code == 200
+    viewer_id = client.get("/api/v1/auth/me").json()["user"]["id"]
 
-    # Remove X-CSRF-Token header while keeping cookies
-    saved_csrf = client.headers.pop("X-CSRF-Token")
-    res = client.put("/api/v1/auth/preferences", json={"language": "hi"})
-    assert res.status_code == 403
-    assert "CSRF" in res.json()["detail"]
-
-    client.headers["X-CSRF-Token"] = saved_csrf
-    ok = client.put("/api/v1/auth/preferences", json={"language": "hi"})
-    assert ok.status_code == 200
-    assert ok.json()["language"] == "hi"
-    client.put("/api/v1/auth/preferences", json={"language": "en"})
-
-
-def test_inactive_user_cannot_login(client: TestClient):
-    login_as(client, "admin_demo")
-    users = client.get("/api/v1/users?search=viewer_demo").json()["items"]
-    viewer_id = users[0]["id"]
-
-    # Deactivate viewer_demo
-    deact = client.put(f"/api/v1/users/{viewer_id}", json={"is_active": False})
+    # Login as admin on separate client session via cookie reset
+    client.cookies.clear()
+    admin_csrf = login_as(client, "admin_demo")
+    deact = client.patch(
+        f"/api/v1/users/{viewer_id}",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"is_active": False},
+    )
     assert deact.status_code == 200
     assert deact.json()["is_active"] is False
 
-    client.post("/api/v1/auth/logout")
-    client.headers.pop("X-CSRF-Token", None)
-
-    fail = client.post(
+    client.cookies.clear()
+    login_blocked = client.post(
         "/api/v1/auth/login",
-        json={"username": "viewer_demo", "password": "RpfDemo@2026!"},
+        json={"username": "viewer_demo", "password": DEMO_PASSWORD},
     )
-    assert fail.status_code == 403
-
-    # Reactivate viewer_demo
-    login_as(client, "admin_demo")
-    react = client.put(f"/api/v1/users/{viewer_id}", json={"is_active": True})
-    assert react.status_code == 200
+    assert login_blocked.status_code == 403
+    assert viewer_csrf
 
 
-def test_role_restrictions_and_contact_redaction(client: TestClient):
-    # Duty Officer cannot view restricted staff contact info or manage users or approve rosters
-    login_as(client, "officer_demo")
-    staff_res = client.get("/api/v1/staff")
-    assert staff_res.status_code == 200
-    assert staff_res.json()["items"][0]["phone"] is None
+def test_rbac_and_cross_post_idor_protection(client, db_session: Session) -> None:
+    bud = db_session.scalar(select(Post).where(Post.code == "BUD"))
+    vgi = db_session.scalar(select(Post).where(Post.code == "VGI"))
 
+    # Viewer cannot create sheets or view admin users/audit
+    viewer_csrf = login_as(client, "viewer_demo")
+    assert (
+        client.post(
+            "/api/v1/sheets",
+            headers={"X-CSRF-Token": viewer_csrf},
+            json={"post_id": str(bud.id), "duty_date": "2026-12-22"},
+        ).status_code
+        == 403
+    )
     assert client.get("/api/v1/users").status_code == 403
     assert client.get("/api/v1/audit-logs").status_code == 403
 
-    # Viewer cannot mutate or export or view draft rosters
-    client.post("/api/v1/auth/logout")
-    client.headers.pop("X-CSRF-Token", None)
-    login_as(client, "viewer_demo")
-    rosters = client.get("/api/v1/rosters").json()["items"]
-    assert all(r["status"] in {"published", "archived"} for r in rosters)
-    assert client.get("/api/v1/reports/export/pdf?report_type=strength").status_code == 403
-    assert client.post("/api/v1/rosters", json={"post_id": rosters[0]["post_id"], "roster_date": "2026-12-30"}).status_code == 403
+    # BUD officer cannot access VGI post lookup, creation, or sheets (cross-post IDOR)
+    client.cookies.clear()
+    bud_csrf = login_as(client, "officer_demo")
+    vgi_lookup = client.get(f"/api/v1/sheets/lookup?post_id={vgi.id}&duty_date=2026-12-22")
+    assert vgi_lookup.status_code == 403
+
+    vgi_create = client.post(
+        "/api/v1/sheets",
+        headers={"X-CSRF-Token": bud_csrf},
+        json={"post_id": str(vgi.id), "duty_date": "2026-12-22"},
+    )
+    assert vgi_create.status_code == 403
 
 
-def test_cross_post_idor_blocked(client: TestClient):
-    # Admin gets VGI post_id
-    login_as(client, "admin_demo")
-    posts = {p["code"]: p for p in client.get("/api/v1/posts").json()}
-    vgi_id = posts["VGI"]["id"]
-
-    # officer_demo is authorized only for BUD, must get 403 on VGI resources
-    client.post("/api/v1/auth/logout")
-    client.headers.pop("X-CSRF-Token", None)
-    login_as(client, "officer_demo")
-
-    assert client.get(f"/api/v1/staff?post_id={vgi_id}").status_code == 403
-    assert client.get(f"/api/v1/duty-locations?post_id={vgi_id}").status_code == 403
-    assert client.post("/api/v1/rosters", json={"post_id": vgi_id, "roster_date": "2026-12-28"}).status_code == 403
+def test_language_preference_persists_per_user(client) -> None:
+    csrf = login_as(client, "officer_demo")
+    resp = client.patch(
+        "/api/v1/auth/language",
+        headers={"X-CSRF-Token": csrf},
+        json={"preferred_language": "mr"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["preferred_language"] == "mr"
+    assert client.get("/api/v1/auth/me").json()["user"]["preferred_language"] == "mr"

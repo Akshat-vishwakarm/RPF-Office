@@ -1,51 +1,58 @@
-"""FastAPI dependencies for session authentication, CSRF validation, RBAC, and post-scoping."""
+"""FastAPI dependencies for cookie session auth, CSRF protection, RBAC, and post scoping."""
 
 import uuid
-from datetime import datetime, timezone
-from typing import Callable, Iterable, Set
+from typing import Callable, List, Set
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import constant_time_equals, hash_session_token
-from app.models.auth import User, UserSession
+from app.models.auth import Role, User, UserSession
+from app.models.mixins import utc_now
+from app.models.register import Post
+from app.schemas.auth import PostBriefOut, RoleOut, UserOut
 
 
-class CurrentUserContext:
-    """Resolved authenticated user with cached roles, permissions, and authorized post IDs."""
-
-    def __init__(self, user: User, session: UserSession) -> None:
-        self.user = user
-        self.session = session
-        self.role_codes: Set[str] = {r.code for r in user.roles}
-        self.permission_codes: Set[str] = {
-            p.code for r in user.roles for p in r.permissions
-        }
-        self.post_ids: Set[uuid.UUID] = {p.id for p in user.assigned_posts}
-        if user.primary_post_id:
-            self.post_ids.add(user.primary_post_id)
-
-    @property
-    def id(self) -> uuid.UUID:
-        return self.user.id
-
-    def has_permission(self, permission_code: str) -> bool:
-        return permission_code in self.permission_codes
-
-    def can_access_post(self, post_id: uuid.UUID) -> bool:
-        if self.user.can_access_all_posts or "admin" in self.role_codes:
-            return True
-        return post_id in self.post_ids
+def get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+    if request.client:
+        return (request.client.host or "")[:64]
+    return ""
 
 
-def get_current_user_context(
+def get_user_permissions(user: User) -> Set[str]:
+    perms: Set[str] = set()
+    for role in user.roles:
+        for perm in role.permissions:
+            perms.add(perm.code)
+    return perms
+
+
+def serialize_user_out(user: User) -> UserOut:
+    return UserOut(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        can_access_all_posts=user.can_access_all_posts,
+        preferred_language=user.preferred_language,
+        last_login_at=user.last_login_at,
+        roles=[RoleOut.model_validate(r) for r in user.roles],
+        assigned_posts=[PostBriefOut.model_validate(p) for p in user.assigned_posts],
+        permissions=sorted(get_user_permissions(user)),
+    )
+
+
+def get_current_session(
     request: Request,
     db: Session = Depends(get_db),
-) -> CurrentUserContext:
-    """Authenticate request from HttpOnly session cookie and enforce CSRF on state changes."""
+) -> tuple[UserSession, User]:
     settings = get_settings()
     raw_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
     if not raw_token:
@@ -55,78 +62,90 @@ def get_current_user_context(
         )
 
     token_hash = hash_session_token(raw_token, settings.SECRET_KEY)
-    now = datetime.now(timezone.utc)
-    session_row = db.scalar(
-        select(UserSession).where(
-            UserSession.token_hash == token_hash,
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > now,
-        )
-    )
-    if not session_row:
+    session = db.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
+    now = utc_now()
+    if (
+        not session
+        or session.revoked_at is not None
+        or session.expires_at <= now
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session expired or invalid",
         )
 
-    user = db.get(User, session_row.user_id)
+    user = db.scalar(
+        select(User)
+        .options(
+            selectinload(User.roles).selectinload(Role.permissions),
+            selectinload(User.assigned_posts),
+        )
+        .where(User.id == session.user_id)
+    )
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account is inactive or unavailable",
+            detail="User account is inactive",
         )
 
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         csrf_header = request.headers.get("X-CSRF-Token", "")
         csrf_cookie = request.cookies.get(settings.CSRF_COOKIE_NAME, "")
         if (
             not csrf_header
             or not csrf_cookie
-            or not constant_time_equals(csrf_header, session_row.csrf_token)
-            or not constant_time_equals(csrf_cookie, session_row.csrf_token)
+            or not constant_time_equals(csrf_header, csrf_cookie)
+            or not constant_time_equals(csrf_header, session.csrf_token)
         ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="CSRF validation failed",
+                detail="Invalid or missing CSRF token",
             )
 
-    return CurrentUserContext(user=user, session=session_row)
+    return session, user
 
 
-def require_permissions(*required: str) -> Callable[[CurrentUserContext], CurrentUserContext]:
-    """Dependency factory enforcing one or more RBAC permissions."""
+def get_current_user(
+    session_tuple: tuple[UserSession, User] = Depends(get_current_session),
+) -> User:
+    return session_tuple[1]
 
-    def _checker(ctx: CurrentUserContext = Depends(get_current_user_context)) -> CurrentUserContext:
-        missing = [perm for perm in required if not ctx.has_permission(perm)]
-        if missing:
+
+def require_permission(permission_code: str) -> Callable[[User], User]:
+    def dependency(user: User = Depends(get_current_user)) -> User:
+        if permission_code not in get_user_permissions(user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Insufficient permissions: missing {', '.join(missing)}",
+                detail=f"Missing required permission: {permission_code}",
             )
-        return ctx
+        return user
 
-    return _checker
-
-
-def require_any_permission(required: Iterable[str]) -> Callable[[CurrentUserContext], CurrentUserContext]:
-    """Dependency factory enforcing that the user holds at least one of the listed permissions."""
-    required_list = list(required)
-
-    def _checker(ctx: CurrentUserContext = Depends(get_current_user_context)) -> CurrentUserContext:
-        if not any(ctx.has_permission(perm) for perm in required_list):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insufficient permissions",
-            )
-        return ctx
-
-    return _checker
+    return dependency
 
 
-def ensure_post_access(ctx: CurrentUserContext, post_id: uuid.UUID) -> None:
-    """Prevent IDOR and unauthorized cross-post data access."""
-    if not ctx.can_access_post(post_id):
+def assert_post_access(db: Session, user: User, post_id: uuid.UUID) -> Post:
+    post = db.get(Post, post_id)
+    if not post:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied for the requested RPF post",
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="RPF post not found",
         )
+    if not user.can_access_all_posts:
+        allowed_ids = {p.id for p in user.assigned_posts}
+        if post_id not in allowed_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-post access denied for your account",
+            )
+    return post
+
+
+def get_accessible_posts(db: Session, user: User, active_only: bool = False) -> List[Post]:
+    stmt = select(Post).order_by(Post.code.asc())
+    if active_only:
+        stmt = stmt.where(Post.is_active.is_(True))
+    posts = list(db.scalars(stmt).all())
+    if user.can_access_all_posts:
+        return posts
+    allowed_ids = {p.id for p in user.assigned_posts}
+    return [p for p in posts if p.id in allowed_ids]
