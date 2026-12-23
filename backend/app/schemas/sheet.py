@@ -132,6 +132,7 @@ class DailySheetSummaryOut(BaseModel):
     version: int
     current_revision_no: int
     reconciliation_warning: bool
+    is_demo_data: bool = False
     created_by: uuid.UUID
     created_by_name: str
     submitted_by: Optional[uuid.UUID] = None

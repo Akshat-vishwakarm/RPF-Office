@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -10,7 +11,9 @@ import type {
   SickOverstayEntry,
   StaffStrengthEntry,
 } from '../types/api';
+import { useEmployeeHistory } from '../hooks/useEmployeeHistory';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
+import { EmployeeHistoryPopover } from './EmployeeHistoryPopover';
 
 interface RegisterSheetGridProps {
   sheet: DailySheet;
@@ -89,6 +92,9 @@ export function RegisterSheetGrid({
   onCalculateTotals,
 }: RegisterSheetGridProps) {
   const { t, i18n } = useTranslation();
+  const cellRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
+  const empHistory = useEmployeeHistory(sheet.post_id, sheet.duty_date, editable);
 
   const updateDutyEntry = (rowOrder: number, patch: Partial<DutyEntry>) => {
     onChangeSheet((prev) => ({
@@ -273,6 +279,7 @@ export function RegisterSheetGrid({
     }
     if (slot.kind === 'rest') {
       const e = slot.entry;
+      const cellKey = `rest-${e.row_order}-name`;
       return (
         <>
           <td className="text-center font-bold text-[11px] px-1">{e.serial_no}</td>
@@ -284,7 +291,23 @@ export function RegisterSheetGrid({
               clearLabel={t('editor.clearCell')}
               ariaLabel={`Rest ${e.serial_no} Employee Name`}
               testId={`rest-${e.serial_no}-name`}
-              onChange={(val) => updateRestEntry(e.row_order, { employee_name: val })}
+              onFocusElement={(el) => {
+                cellRefs.current[cellKey] = el;
+                empHistory.onCellFocus(cellKey, el, e.employee_name, (val) =>
+                  updateRestEntry(e.row_order, { employee_name: val }),
+                );
+              }}
+              onKeyDownCell={empHistory.onCellKeyDown}
+              onChange={(val) => {
+                const el = cellRefs.current[cellKey];
+                if (el) {
+                  empHistory.onCellChange(cellKey, el, val, (next) =>
+                    updateRestEntry(e.row_order, { employee_name: next }),
+                  );
+                } else {
+                  updateRestEntry(e.row_order, { employee_name: val });
+                }
+              }}
             />
           </td>
           <td>
@@ -312,6 +335,7 @@ export function RegisterSheetGrid({
     }
     if (slot.kind === 'leave') {
       const e = slot.entry;
+      const cellKey = `leave-${e.row_order}-name`;
       return (
         <>
           <td className="text-center font-bold text-[11px] px-1">{e.serial_no}</td>
@@ -323,7 +347,23 @@ export function RegisterSheetGrid({
               clearLabel={t('editor.clearCell')}
               ariaLabel={`Leave ${e.serial_no} Employee Name`}
               testId={`leave-${e.serial_no}-name`}
-              onChange={(val) => updateLeaveEntry(e.row_order, { employee_name: val })}
+              onFocusElement={(el) => {
+                cellRefs.current[cellKey] = el;
+                empHistory.onCellFocus(cellKey, el, e.employee_name, (val) =>
+                  updateLeaveEntry(e.row_order, { employee_name: val }),
+                );
+              }}
+              onKeyDownCell={empHistory.onCellKeyDown}
+              onChange={(val) => {
+                const el = cellRefs.current[cellKey];
+                if (el) {
+                  empHistory.onCellChange(cellKey, el, val, (next) =>
+                    updateLeaveEntry(e.row_order, { employee_name: next }),
+                  );
+                } else {
+                  updateLeaveEntry(e.row_order, { employee_name: val });
+                }
+              }}
             />
           </td>
           <td>
@@ -350,6 +390,7 @@ export function RegisterSheetGrid({
       );
     }
     const e = slot.entry;
+    const cellKey = `sick-${e.row_order}-name`;
     return (
       <>
         <td className="text-center font-bold text-[11px] px-1">{e.serial_no}</td>
@@ -361,7 +402,23 @@ export function RegisterSheetGrid({
             clearLabel={t('editor.clearCell')}
             ariaLabel={`Sick ${e.serial_no} Employee Name`}
             testId={`sick-${e.serial_no}-name`}
-            onChange={(val) => updateSickEntry(e.row_order, { employee_name: val })}
+            onFocusElement={(el) => {
+              cellRefs.current[cellKey] = el;
+              empHistory.onCellFocus(cellKey, el, e.employee_name, (val) =>
+                updateSickEntry(e.row_order, { employee_name: val }),
+              );
+            }}
+            onKeyDownCell={empHistory.onCellKeyDown}
+            onChange={(val) => {
+              const el = cellRefs.current[cellKey];
+              if (el) {
+                empHistory.onCellChange(cellKey, el, val, (next) =>
+                  updateSickEntry(e.row_order, { employee_name: next }),
+                );
+              } else {
+                updateSickEntry(e.row_order, { employee_name: val });
+              }
+            }}
           />
         </td>
         <td>
@@ -580,7 +637,25 @@ export function RegisterSheetGrid({
                             clearLabel={t('editor.clearCell')}
                             ariaLabel={`${duty.beat_name} Assignment`}
                             testId={`duty-${duty.row_order}-merged`}
-                            onChange={(val) => updateDutyEntry(duty.row_order, { merged_text: val })}
+                            onFocusElement={(el) => {
+                              const k = `duty-${duty.row_order}-merged`;
+                              cellRefs.current[k] = el;
+                              empHistory.onCellFocus(k, el, duty.merged_text, (val) =>
+                                updateDutyEntry(duty.row_order, { merged_text: val }),
+                              );
+                            }}
+                            onKeyDownCell={empHistory.onCellKeyDown}
+                            onChange={(val) => {
+                              const k = `duty-${duty.row_order}-merged`;
+                              const el = cellRefs.current[k];
+                              if (el) {
+                                empHistory.onCellChange(k, el, val, (next) =>
+                                  updateDutyEntry(duty.row_order, { merged_text: next }),
+                                );
+                              } else {
+                                updateDutyEntry(duty.row_order, { merged_text: val });
+                              }
+                            }}
                           />
                         </td>
                       ) : (
@@ -592,7 +667,25 @@ export function RegisterSheetGrid({
                               clearLabel={t('editor.clearCell')}
                               ariaLabel={`${duty.beat_name} Shift 19:00-07:00`}
                               testId={`duty-${duty.row_order}-s1`}
-                              onChange={(val) => updateDutyEntry(duty.row_order, { shift_1_text: val })}
+                              onFocusElement={(el) => {
+                                const k = `duty-${duty.row_order}-s1`;
+                                cellRefs.current[k] = el;
+                                empHistory.onCellFocus(k, el, duty.shift_1_text, (val) =>
+                                  updateDutyEntry(duty.row_order, { shift_1_text: val }),
+                                );
+                              }}
+                              onKeyDownCell={empHistory.onCellKeyDown}
+                              onChange={(val) => {
+                                const k = `duty-${duty.row_order}-s1`;
+                                const el = cellRefs.current[k];
+                                if (el) {
+                                  empHistory.onCellChange(k, el, val, (next) =>
+                                    updateDutyEntry(duty.row_order, { shift_1_text: next }),
+                                  );
+                                } else {
+                                  updateDutyEntry(duty.row_order, { shift_1_text: val });
+                                }
+                              }}
                             />
                           </td>
                           <td>
@@ -602,7 +695,25 @@ export function RegisterSheetGrid({
                               clearLabel={t('editor.clearCell')}
                               ariaLabel={`${duty.beat_name} Shift 07:00-15:00`}
                               testId={`duty-${duty.row_order}-s2`}
-                              onChange={(val) => updateDutyEntry(duty.row_order, { shift_2_text: val })}
+                              onFocusElement={(el) => {
+                                const k = `duty-${duty.row_order}-s2`;
+                                cellRefs.current[k] = el;
+                                empHistory.onCellFocus(k, el, duty.shift_2_text, (val) =>
+                                  updateDutyEntry(duty.row_order, { shift_2_text: val }),
+                                );
+                              }}
+                              onKeyDownCell={empHistory.onCellKeyDown}
+                              onChange={(val) => {
+                                const k = `duty-${duty.row_order}-s2`;
+                                const el = cellRefs.current[k];
+                                if (el) {
+                                  empHistory.onCellChange(k, el, val, (next) =>
+                                    updateDutyEntry(duty.row_order, { shift_2_text: next }),
+                                  );
+                                } else {
+                                  updateDutyEntry(duty.row_order, { shift_2_text: val });
+                                }
+                              }}
                             />
                           </td>
                           <td>
@@ -612,7 +723,25 @@ export function RegisterSheetGrid({
                               clearLabel={t('editor.clearCell')}
                               ariaLabel={`${duty.beat_name} Shift 15:00-23:00`}
                               testId={`duty-${duty.row_order}-s3`}
-                              onChange={(val) => updateDutyEntry(duty.row_order, { shift_3_text: val })}
+                              onFocusElement={(el) => {
+                                const k = `duty-${duty.row_order}-s3`;
+                                cellRefs.current[k] = el;
+                                empHistory.onCellFocus(k, el, duty.shift_3_text, (val) =>
+                                  updateDutyEntry(duty.row_order, { shift_3_text: val }),
+                                );
+                              }}
+                              onKeyDownCell={empHistory.onCellKeyDown}
+                              onChange={(val) => {
+                                const k = `duty-${duty.row_order}-s3`;
+                                const el = cellRefs.current[k];
+                                if (el) {
+                                  empHistory.onCellChange(k, el, val, (next) =>
+                                    updateDutyEntry(duty.row_order, { shift_3_text: next }),
+                                  );
+                                } else {
+                                  updateDutyEntry(duty.row_order, { shift_3_text: val });
+                                }
+                              }}
                             />
                           </td>
                         </>
@@ -643,11 +772,31 @@ export function RegisterSheetGrid({
                                   clearLabel={t('editor.clearCell')}
                                   ariaLabel={`Outstation entry ${item.serial}`}
                                   testId={`outstation-${item.serial}`}
+                                  onFocusElement={(el) => {
+                                    const k = `outstation-${item.serial}`;
+                                    cellRefs.current[k] = el;
+                                    empHistory.onCellFocus(k, el, item.text, (nextText) => {
+                                      const next = outstationDuty.outstation_items.map((orig, i) =>
+                                        i === itemIdx ? { ...orig, text: nextText } : orig,
+                                      );
+                                      updateOutstationItems(outstationDuty.row_order, next);
+                                    });
+                                  }}
+                                  onKeyDownCell={empHistory.onCellKeyDown}
                                   onChange={(val) => {
-                                    const next = outstationDuty.outstation_items.map((orig, i) =>
-                                      i === itemIdx ? { ...orig, text: val } : orig,
-                                    );
-                                    updateOutstationItems(outstationDuty.row_order, next);
+                                    const k = `outstation-${item.serial}`;
+                                    const el = cellRefs.current[k];
+                                    const applyFn = (nextText: string) => {
+                                      const next = outstationDuty.outstation_items.map((orig, i) =>
+                                        i === itemIdx ? { ...orig, text: nextText } : orig,
+                                      );
+                                      updateOutstationItems(outstationDuty.row_order, next);
+                                    };
+                                    if (el) {
+                                      empHistory.onCellChange(k, el, val, applyFn);
+                                    } else {
+                                      applyFn(val);
+                                    }
                                   }}
                                 />
                                 {editable && outstationDuty.outstation_items.length > 1 && (
@@ -794,6 +943,21 @@ export function RegisterSheetGrid({
           </div>
         </div>
       )}
+      <EmployeeHistoryPopover
+        anchorEl={empHistory.activeCell?.el ?? null}
+        suggestions={empHistory.suggestions}
+        highlightIdx={empHistory.highlightIdx}
+        showSuggestions={empHistory.showSuggestions}
+        lastSearchedQuery={empHistory.lastSearchedQuery}
+        history={empHistory.history}
+        historyLoading={empHistory.historyLoading}
+        showHistory={empHistory.showHistory}
+        suggestionPanelRef={empHistory.suggestionPanelRef}
+        historyPanelRef={empHistory.historyPanelRef}
+        onSelectSuggestion={empHistory.selectSuggestion}
+        onCheckManualName={(name) => void empHistory.loadHistoryByName(name)}
+        onCloseHistory={empHistory.closeHistory}
+      />
     </div>
   );
 }

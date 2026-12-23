@@ -7,7 +7,9 @@ import type {
   ReconciliationReport,
   RoleBrief,
   SheetLookupResult,
+  StaffDutyHistory,
   StaffStrengthEntry,
+  StaffSuggestion,
   UserAdmin,
   UserProfile,
 } from '../types/api';
@@ -214,4 +216,34 @@ export const api = {
   ): Promise<UserAdmin> => request<UserAdmin>(`/users/${userId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   listAuditLogs: (action = ''): Promise<AuditLogItem[]> =>
     request<AuditLogItem[]>(`/audit-logs${action ? `?action=${encodeURIComponent(action)}` : ''}`),
+
+  searchStaff: (query: string, postId?: string): Promise<StaffSuggestion[]> => {
+    const q = new URLSearchParams({ q: query });
+    if (postId) q.set('post_id', postId);
+    return request<StaffSuggestion[]>(`/staff/search?${q.toString()}`);
+  },
+  getStaffDutyHistory: (
+    employeeId: string,
+    referenceDate: string,
+    days = 7,
+  ): Promise<StaffDutyHistory> =>
+    request<StaffDutyHistory>(
+      `/staff/${encodeURIComponent(employeeId)}/duty-history?reference_date=${encodeURIComponent(
+        referenceDate,
+      )}&days=${days}`,
+    ),
+  getDutyHistoryByName: (
+    name: string,
+    referenceDate: string,
+    postId?: string,
+    days = 7,
+  ): Promise<StaffDutyHistory> => {
+    const q = new URLSearchParams({
+      name,
+      reference_date: referenceDate,
+      days: String(days),
+    });
+    if (postId) q.set('post_id', postId);
+    return request<StaffDutyHistory>(`/staff/duty-history/by-name?${q.toString()}`);
+  },
 };

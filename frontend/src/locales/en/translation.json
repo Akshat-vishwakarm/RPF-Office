@@ -211,5 +211,47 @@
     "actor": "User",
     "action": "Action",
     "details": "Metadata"
+  },
+  "history": {
+    "title": "Employee Duty History",
+    "last7Days": "Last 7 Days",
+    "totalDutyDays": "Total Duty Days",
+    "restDays": "Rest Days",
+    "leaveDays": "Leave Days",
+    "nightShifts": "Night Shifts",
+    "morningShifts": "Morning Shifts",
+    "eveningShifts": "Evening Shifts",
+    "sickDays": "Sick Days",
+    "outstationDays": "Outstation Days",
+    "rank": "Rank",
+    "employeeId": "Employee ID",
+    "date": "Date",
+    "day": "Day",
+    "shift": "Shift",
+    "duty": "Duty",
+    "status": "Status",
+    "noHistory": "No duty history available for this employee.",
+    "demoData": "DEMO DATA",
+    "loading": "Loading history...",
+    "matchesFound": "Matching Staff",
+    "close": "Close",
+    "shifts": {
+      "night": "Night",
+      "morning": "Morning",
+      "evening": "Evening",
+      "special": "Special",
+      "outstation": "Outstation",
+      "rest": "Rest",
+      "leave": "Leave",
+      "sick": "Sick"
+    },
+    "statuses": {
+      "assigned": "Assigned",
+      "rest": "Rest",
+      "leave": "Leave",
+      "sick": "Sick",
+      "overstay": "Overstay",
+      "outstation": "Outstation"
+    }
   }
 }

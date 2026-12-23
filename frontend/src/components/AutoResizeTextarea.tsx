@@ -12,6 +12,8 @@ interface AutoResizeTextareaProps {
   ariaLabel?: string;
   testId?: string;
   className?: string;
+  onFocusElement?: (el: HTMLTextAreaElement) => void;
+  onKeyDownCell?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
 export function AutoResizeTextarea({
@@ -25,6 +27,8 @@ export function AutoResizeTextarea({
   ariaLabel,
   testId,
   className = '',
+  onFocusElement,
+  onKeyDownCell,
 }: AutoResizeTextareaProps) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
 
@@ -37,7 +41,8 @@ export function AutoResizeTextarea({
   }, [value, minRows]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Allow Tab / Shift+Tab cell navigation while Shift+Enter or Enter creates newline inside textarea
+    onKeyDownCell?.(e);
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
       e.currentTarget.blur();
     }
@@ -53,6 +58,7 @@ export function AutoResizeTextarea({
         placeholder={placeholder}
         aria-label={ariaLabel}
         data-testid={testId}
+        onFocus={(e) => onFocusElement?.(e.currentTarget)}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={handleKeyDown}
         className={`register-textarea ${align === 'left' ? 'text-left' : 'text-center'} ${

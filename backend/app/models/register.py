@@ -62,6 +62,7 @@ class DailySheet(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     current_revision_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     reconciliation_warning: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_demo_data: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
@@ -234,6 +235,34 @@ class SheetRevision(UUIDPrimaryKeyMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     sheet: Mapped["DailySheet"] = relationship(back_populates="revisions")
+
+
+class StaffMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Post-scoped RPF employee directory for name detection & duty history disambiguation."""
+
+    __tablename__ = "staff_members"
+    __table_args__ = (
+        UniqueConstraint("post_id", "employee_code", name="uq_staff_members_post_code"),
+        Index(
+            "ix_staff_members_post_norm_name",
+            "post_id",
+            "normalized_name",
+            postgresql_ops={"normalized_name": "varchar_pattern_ops"},
+        ),
+        Index("ix_staff_members_emp_code", "employee_code"),
+    )
+
+    post_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("posts.id", ondelete="RESTRICT"), nullable=False
+    )
+    employee_code: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    rank: Mapped[str] = mapped_column(String(24), nullable=False, default="CT")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_demo_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+
+    post: Mapped["Post"] = relationship(lazy="joined")
 
 
 class AuditLog(UUIDPrimaryKeyMixin, Base):

@@ -236,7 +236,14 @@ export function PastSheetsPage() {
                     {t(`register.weekdays.${s.day_name}`, s.day_name)}
                   </td>
                   <td className="border border-slate-300 px-2.5 py-1.5 font-medium">
-                    {s.post_code} — {s.post_name}
+                    <span>
+                      {s.post_code} — {s.post_name}
+                    </span>
+                    {s.is_demo_data && (
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[9.5px] uppercase">
+                        {t('history.demoData')}
+                      </span>
+                    )}
                   </td>
                   <td className="border border-slate-300 px-2.5 py-1.5">{s.created_by_name}</td>
                   <td className="border border-slate-300 px-2.5 py-1.5">{s.submitted_by_name || '—'}</td>

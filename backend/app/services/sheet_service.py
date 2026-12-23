@@ -172,6 +172,7 @@ def serialize_sheet_summary(db: Session, sheet: DailySheet) -> DailySheetSummary
         version=sheet.version,
         current_revision_no=sheet.current_revision_no,
         reconciliation_warning=sheet.reconciliation_warning,
+        is_demo_data=sheet.is_demo_data,
         created_by=sheet.created_by,
         created_by_name=names.get(sheet.created_by, "Unknown"),
         submitted_by=sheet.submitted_by,

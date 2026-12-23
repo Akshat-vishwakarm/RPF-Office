@@ -11,6 +11,7 @@ from app.models.register import (
     RestEntry,
     SheetRevision,
     SickOverstayEntry,
+    StaffMember,
     StaffStrengthEntry,
 )
 
@@ -29,6 +30,7 @@ __all__ = [
     "RestEntry",
     "LeaveEntry",
     "SickOverstayEntry",
+    "StaffMember",
     "StaffStrengthEntry",
     "SheetRevision",
     "AuditLog",

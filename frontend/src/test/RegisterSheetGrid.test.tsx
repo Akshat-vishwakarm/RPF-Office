@@ -184,3 +184,176 @@ describe('RegisterSheetGrid', () => {
     expect(result.warnings.length).toBeGreaterThan(0);
   });
 });
+
+import { useState } from 'react';
+import { waitFor } from '@testing-library/react';
+import { api } from '../services/api';
+
+function ControlledSheetWrapper({ initialSheet }: { initialSheet: DailySheet }) {
+  const [sheet, setSheet] = useState(initialSheet);
+  return (
+    <I18nextProvider i18n={i18n}>
+      <RegisterSheetGrid
+        sheet={sheet}
+        editable={true}
+        reconciliation={{ has_warning: false, warnings: [] }}
+        onChangeSheet={setSheet}
+      />
+    </I18nextProvider>
+  );
+}
+
+describe('Employee Detection & Floating Duty History Popover', () => {
+  it('shows debounced partial name suggestions, opens 7-day history popup on selection, supports EN/HI/MR and Escape/reopen', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    const searchSpy = vi.spyOn(api, 'searchStaff').mockImplementation(async (q: string) => {
+      if (q.toLowerCase().startsWith('pan')) {
+        return [
+          { id: 'emp-1', post_id: 'post-1', employee_code: 'DEMO-BUD-101', full_name: 'Pankaj Ram', rank: 'CT', is_demo_data: true },
+          { id: 'emp-3', post_id: 'post-1', employee_code: 'DEMO-BUD-103', full_name: 'Pankaj Kumar', rank: 'HC', is_demo_data: true },
+        ];
+      }
+      if (q.toLowerCase().includes('vikas')) {
+        return [
+          { id: 'emp-13', post_id: 'post-1', employee_code: 'DEMO-BUD-113', full_name: 'Vikas Nair', rank: 'CT', is_demo_data: true },
+        ];
+      }
+      return [];
+    });
+
+    const histSpy = vi.spyOn(api, 'getStaffDutyHistory').mockImplementation(async (empId: string) => {
+      if (empId === 'emp-13') {
+        return {
+          employee_id: 'emp-13',
+          employee_code: 'DEMO-BUD-113',
+          employee_name: 'Vikas Nair',
+          rank: 'CT',
+          reference_date: '2026-12-22',
+          window_start: '2026-12-15',
+          window_end: '2026-12-21',
+          days: 7,
+          has_history: false,
+          is_demo_data: true,
+          summary: {
+            total_duty_days: 0,
+            night_shifts: 0,
+            morning_shifts: 0,
+            evening_shifts: 0,
+            rest_days: 0,
+            leave_days: 0,
+            sick_days: 0,
+            outstation_days: 0,
+          },
+          records: [],
+        };
+      }
+      return {
+        employee_id: 'emp-1',
+        employee_code: 'DEMO-BUD-101',
+        employee_name: 'Pankaj Ram',
+        rank: 'CT',
+        reference_date: '2026-12-22',
+        window_start: '2026-12-15',
+        window_end: '2026-12-21',
+        days: 7,
+        has_history: true,
+        is_demo_data: true,
+        summary: {
+          total_duty_days: 6,
+          night_shifts: 2,
+          morning_shifts: 2,
+          evening_shifts: 2,
+          rest_days: 1,
+          leave_days: 0,
+          sick_days: 0,
+          outstation_days: 0,
+        },
+        records: [
+          {
+            duty_date: '2026-12-21',
+            day_name: 'MONDAY',
+            shift_category: 'morning',
+            shift_label: '07:00 TO 15:00',
+            duty_location: 'CCTV Control Room',
+            status_key: 'assigned',
+            detail_text: 'CT Pankaj Ram',
+            crosses_midnight: false,
+          },
+        ],
+      };
+    });
+
+    const fixture = buildFixtureSheet();
+    render(<ControlledSheetWrapper initialSheet={fixture} />);
+
+    // Type "Pan" into CCTV Morning cell
+    const cctvMorning = screen.getByTestId('duty-2-s2') as HTMLTextAreaElement;
+    fireEvent.focus(cctvMorning);
+    fireEvent.change(cctvMorning, { target: { value: 'Pan', selectionStart: 3 } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('staff-suggestions-panel')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/1\. Pankaj Ram/)).toBeInTheDocument();
+    expect(screen.getByText(/2\. Pankaj Kumar/)).toBeInTheDocument();
+
+    // Select Pankaj Ram
+    fireEvent.mouseDown(screen.getByTestId('staff-suggestion-0'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('employee-history-popup')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('history-employee-name')).toHaveTextContent('Pankaj Ram');
+    expect(screen.getByTestId('summary-duty-days')).toHaveTextContent('6');
+    expect(screen.getByTestId('summary-rest-days')).toHaveTextContent('1');
+    expect(cctvMorning.value).toBe('CT Pankaj Ram');
+
+    // Multilingual translation without losing employee name
+    await act(async () => {
+      await i18n.changeLanguage('hi');
+    });
+    expect(await screen.findByText('कर्मचारी ड्यूटी इतिहास')).toBeInTheDocument();
+    expect(screen.getByText(/पिछले 7 दिन/)).toBeInTheDocument();
+    expect(screen.getByTestId('history-employee-name')).toHaveTextContent('Pankaj Ram');
+
+    await act(async () => {
+      await i18n.changeLanguage('mr');
+    });
+    expect(await screen.findByText('कर्मचारी कर्तव्य इतिहास')).toBeInTheDocument();
+    expect(screen.getByText(/मागील ७ दिवस/)).toBeInTheDocument();
+
+    // Escape closes popup cleanly, focusing cell reopens from cache without repeating API fetch
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('employee-history-popup')).not.toBeInTheDocument();
+    });
+
+    const histCallsBeforeReopen = histSpy.mock.calls.length;
+    fireEvent.focus(cctvMorning);
+    await waitFor(() => {
+      expect(screen.getByTestId('employee-history-popup')).toBeInTheDocument();
+    });
+    expect(histSpy.mock.calls.length).toBe(histCallsBeforeReopen);
+
+    // Employee without history shows explicit empty state message
+    const rest1 = screen.getByTestId('rest-1-name') as HTMLTextAreaElement;
+    fireEvent.focus(rest1);
+    fireEvent.change(rest1, { target: { value: 'Vikas', selectionStart: 5 } });
+    await waitFor(() => {
+      expect(screen.getByTestId('staff-suggestion-0')).toBeInTheDocument();
+    });
+    fireEvent.mouseDown(screen.getByTestId('staff-suggestion-0'));
+    await waitFor(() => {
+      expect(screen.getByTestId('history-empty-msg')).toBeInTheDocument();
+    });
+
+    searchSpy.mockRestore();
+    histSpy.mockRestore();
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  });
+});

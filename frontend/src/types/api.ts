@@ -119,6 +119,7 @@ export interface DailySheetSummary {
   version: number;
   current_revision_no: number;
   reconciliation_warning: boolean;
+  is_demo_data?: boolean;
   created_by: string;
   created_by_name: string;
   submitted_by?: string | null;
@@ -180,4 +181,50 @@ export interface AuditLogItem {
   details_json: Record<string, unknown>;
   ip_address?: string | null;
   created_at: string;
+}
+
+export interface StaffSuggestion {
+  id: string;
+  post_id: string;
+  employee_code?: string | null;
+  full_name: string;
+  rank: string;
+  is_demo_data: boolean;
+}
+
+export interface DutyHistoryRecord {
+  duty_date: string;
+  day_name: string;
+  shift_category: string;
+  shift_label: string;
+  duty_location: string;
+  status_key: string;
+  detail_text: string;
+  crosses_midnight: boolean;
+}
+
+export interface DutyHistorySummary {
+  total_duty_days: number;
+  night_shifts: number;
+  morning_shifts: number;
+  evening_shifts: number;
+  rest_days: number;
+  leave_days: number;
+  sick_days: number;
+  outstation_days: number;
+}
+
+export interface StaffDutyHistory {
+  employee_id?: string | null;
+  employee_code?: string | null;
+  employee_name: string;
+  rank?: string | null;
+  reference_date: string;
+  window_start: string;
+  window_end: string;
+  days: number;
+  has_history: boolean;
+  is_demo_data: boolean;
+  summary: DutyHistorySummary;
+  records: DutyHistoryRecord[];
 }

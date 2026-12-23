@@ -95,6 +95,107 @@ async function run() {
     await page.getByTestId('lang-en').click();
     await page.waitForTimeout(200);
 
+    // 3b. Open new draft sheet for 2026-12-22 to verify Employee Name Detection & Floating History Popup!
+    await page.getByRole('link', { name: 'Daily Duty Sheets' }).click();
+    await page.waitForSelector('[data-testid="daily-date-input"]', { timeout: 10000 });
+    await page.locator('[data-testid="daily-date-input"]').fill('2026-12-22');
+    await page.waitForTimeout(400);
+
+    const open22Btn = await page.$('[data-testid="open-existing-sheet-btn"]');
+    if (open22Btn) {
+      await open22Btn.click();
+    } else {
+      await page.waitForSelector('[data-testid="create-new-sheet-btn"]', { timeout: 10000 });
+      await page.getByTestId('create-new-sheet-btn').click();
+    }
+    await page.waitForSelector('[data-testid="register-sheet-table"]', { timeout: 10000 });
+
+    // Search "Pan" -> shows Pankaj Ram & Pankaj Kumar -> select Pankaj Ram -> shows 7-day history popup!
+    const cctvMorning = page.getByTestId('duty-2-s2');
+    await cctvMorning.click();
+    await cctvMorning.fill('Pan');
+    await page.waitForSelector('[data-testid="staff-suggestions-panel"]', { timeout: 8000 });
+    const suggText = await page.getByTestId('staff-suggestions-panel').innerText();
+    assert.ok(suggText.includes('Pankaj Ram') && suggText.includes('Pankaj Kumar'), 'Both Pankaj matches displayed');
+
+    await page.getByTestId('staff-suggestions-panel').getByText(/Pankaj Ram/).click();
+    await page.waitForSelector('[data-testid="employee-history-popup"]', { timeout: 8000 });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-testid="summary-duty-days"]')
+          ?.textContent?.trim() === '6',
+      { timeout: 8000 },
+    );
+
+    // Ensure floating popup does not cover the active cell
+    const cellBox = await cctvMorning.boundingBox();
+    const popupBox = await page.getByTestId('employee-history-popup').boundingBox();
+    assert.ok(cellBox && popupBox, 'Cell and popup bounding boxes exist');
+    const overlapsHorizontally =
+      popupBox.x < cellBox.x + cellBox.width && popupBox.x + popupBox.width > cellBox.x;
+    const overlapsVertically =
+      popupBox.y < cellBox.y + cellBox.height && popupBox.y + popupBox.height > cellBox.y;
+    assert.ok(!(overlapsHorizontally && overlapsVertically), 'Popup does not cover active cell');
+
+    await page.screenshot({
+      path: path.join(ARTIFACT_SCRATCH, '06_pankaj_history_popup.png'),
+      fullPage: false,
+    });
+
+    // Switch language to Hindi & Marathi while popup stays visible and translated
+    await page.getByTestId('lang-hi').click();
+    await page.waitForTimeout(250);
+    const hiPopupTxt = await page.getByTestId('employee-history-popup').innerText();
+    assert.ok(hiPopupTxt.includes('कर्मचारी ड्यूटी इतिहास'), 'Popup translates header to Hindi');
+    await page.screenshot({
+      path: path.join(ARTIFACT_SCRATCH, '07_history_popup_hindi.png'),
+      fullPage: false,
+    });
+
+    await page.getByTestId('lang-mr').click();
+    await page.waitForTimeout(250);
+    const mrPopupTxt = await page.getByTestId('employee-history-popup').innerText();
+    assert.ok(mrPopupTxt.includes('कर्मचारी कर्तव्य इतिहास'), 'Popup translates header to Marathi');
+    await page.getByTestId('lang-en').click();
+    await page.waitForTimeout(200);
+
+    // Escape closes popup; focusing cell reopens it
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    assert.equal(await page.$('[data-testid="employee-history-popup"]'), null, 'Escape closed popup');
+
+    await cctvMorning.click();
+    await page.waitForSelector('[data-testid="employee-history-popup"]', { timeout: 6000 });
+
+    // Search "Subh" in another cell & verify match
+    const lockupNight = page.getByTestId('duty-3-s1');
+    await lockupNight.click();
+    await lockupNight.fill('Subh');
+    await page.waitForSelector('[data-testid="staff-suggestions-panel"]', { timeout: 6000 });
+    assert.ok(
+      (await page.getByTestId('staff-suggestions-panel').innerText()).includes('Subh'),
+      'Subh suggestion shown',
+    );
+    await page.keyboard.press('Escape');
+
+    // Employee without history -> Vikas Nair
+    const sickName = page.getByTestId('sick-2-name');
+    await sickName.click();
+    await sickName.fill('Vikas');
+    await page.waitForSelector('[data-testid="staff-suggestion-0"]', { timeout: 6000 });
+    await page.getByTestId('staff-suggestions-panel').getByText(/Vikas Nair/).click();
+    await page.waitForSelector('[data-testid="history-empty-msg"]', { timeout: 6000 });
+
+    // Manual unknown name works without forcing selection
+    const leaveName = page.getByTestId('leave-2-name');
+    await leaveName.click();
+    await leaveName.fill('Manual Guard Test');
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('save-draft-btn').click();
+    await page.waitForSelector('[data-testid="editor-banner"]', { timeout: 10000 });
+
     // 4. Create new Draft Sheet for 2026-12-28 (clean date for E2E test), fill cells, calculate, save & reload!
     await page.getByRole('link', { name: 'Daily Duty Sheets' }).click();
     await page.waitForSelector('[data-testid="daily-date-input"]', { timeout: 10000 });

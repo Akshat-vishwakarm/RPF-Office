@@ -211,5 +211,47 @@
     "actor": "वापरकर्ता",
     "action": "कृती",
     "details": "तपशील"
+  },
+  "history": {
+    "title": "कर्मचारी कर्तव्य इतिहास",
+    "last7Days": "मागील ७ दिवस",
+    "totalDutyDays": "एकूण ड्युटी दिवस",
+    "restDays": "विश्रांतीचे दिवस",
+    "leaveDays": "रजेचे दिवस",
+    "nightShifts": "रात्र पाळी",
+    "morningShifts": "सकाळ पाळी",
+    "eveningShifts": "सायंकाळ पाळी",
+    "sickDays": "आजारी दिवस",
+    "outstationDays": "आउटस्टेशन दिवस",
+    "rank": "पद",
+    "employeeId": "कर्मचारी आयडी",
+    "date": "दिनांक",
+    "day": "वार",
+    "shift": "शिफ्ट",
+    "duty": "ड्युटी",
+    "status": "स्थिती",
+    "noHistory": "या कर्मचाऱ्याचा कोणताही कर्तव्य इतिहास उपलब्ध नाही.",
+    "demoData": "डेमो डेटा",
+    "loading": "इतिहास लोड होत आहे...",
+    "matchesFound": "जुळणारे कर्मचारी",
+    "close": "बंद करा",
+    "shifts": {
+      "night": "रात्र",
+      "morning": "सकाळ",
+      "evening": "सायंकाळ",
+      "special": "विशेष",
+      "outstation": "आउटस्टेशन",
+      "rest": "विश्रांती",
+      "leave": "रजा",
+      "sick": "आजारी"
+    },
+    "statuses": {
+      "assigned": "नियुक्त",
+      "rest": "विश्रांती",
+      "leave": "रजा",
+      "sick": "आजारी",
+      "overstay": "जादा मुक्काम",
+      "outstation": "आउटस्टेशन"
+    }
   }
 }

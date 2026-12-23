@@ -211,5 +211,47 @@
     "actor": "उपयोगकर्ता",
     "action": "कार्रवाई",
     "details": "विवरण"
+  },
+  "history": {
+    "title": "कर्मचारी ड्यूटी इतिहास",
+    "last7Days": "पिछले 7 दिन",
+    "totalDutyDays": "कुल ड्यूटी दिन",
+    "restDays": "विश्राम दिन",
+    "leaveDays": "अवकाश के दिन",
+    "nightShifts": "रात्रि शिफ्ट",
+    "morningShifts": "सुबह शिफ्ट",
+    "eveningShifts": "शाम शिफ्ट",
+    "sickDays": "बीमार दिन",
+    "outstationDays": "आउटस्टेशन दिन",
+    "rank": "रैंक",
+    "employeeId": "कर्मचारी आईडी",
+    "date": "दिनांक",
+    "day": "दिन",
+    "shift": "शिफ्ट",
+    "duty": "ड्यूटी",
+    "status": "स्थिति",
+    "noHistory": "इस कर्मचारी के लिए कोई ड्यूटी इतिहास उपलब्ध नहीं है।",
+    "demoData": "डेमो डेटा",
+    "loading": "इतिहास लोड हो रहा है...",
+    "matchesFound": "मिलते कर्मचारी",
+    "close": "बंद करें",
+    "shifts": {
+      "night": "रात्रि",
+      "morning": "सुबह",
+      "evening": "शाम",
+      "special": "विशेष",
+      "outstation": "आउटस्टेशन",
+      "rest": "विश्राम",
+      "leave": "अवकाश",
+      "sick": "बीमार"
+    },
+    "statuses": {
+      "assigned": "तैनात",
+      "rest": "विश्राम",
+      "leave": "अवकाश",
+      "sick": "बीमार",
+      "overstay": "अतिरिक्त ठहराव",
+      "outstation": "आउटस्टेशन"
+    }
   }
 }
